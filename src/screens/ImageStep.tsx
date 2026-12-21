@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Cpu,
   ChevronLeft,
   ExternalLink,
   FileUp,
@@ -10,7 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useFlasher } from '../store';
-import type { Channel, CatalogDevice, CatalogImage } from '../types';
+import { validSource, type Channel, type CatalogDevice, type CatalogImage, type LocalImage } from '../types';
 import { Select } from '../components/Select';
 import { VendorBadge } from '../components/VendorBadge';
 import { BoardThumb } from '../components/BoardThumb';
@@ -44,7 +45,17 @@ export function ImageStep() {
     source?.kind === 'catalog' ? source.image.device : null,
   );
   const [query, setQuery] = useState('');
+  const [localMode, setLocalMode] = useState(source?.kind === 'local');
   const [busyLocal, setBusyLocal] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  function switchSource(local: boolean) {
+    if (localMode === local || busyLocal) return;
+    setBoard(null);
+    setLocalMode(local);
+    setLocalError(null);
+    useFlasher.getState().clearSource();
+  }
 
   const allDevices = useMemo(
     () => mergeDevices(armbianDevices, catalog?.devices ?? []),
@@ -127,12 +138,19 @@ export function ImageStep() {
 
   async function browse() {
     setBusyLocal(true);
+    setLocalError(null);
     try {
       const f = await pickLocalImage();
       if (f) {
         setBoard(null);
+        setLocalMode(true);
         chooseLocal(f);
       }
+    } catch (e) {
+      setLocalMode(true);
+      setBoard(null);
+      useFlasher.getState().clearSource();
+      setLocalError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyLocal(false);
     }
@@ -141,14 +159,44 @@ export function ImageStep() {
   return (
     <div className="stage__inner">
       <div className="stage__head">
-        <span className="kicker">Step 1 — Operating system</span>
-        <h1 className="stage__title">Choose your board</h1>
-        <p className="stage__lede">
-          Start with stable and choose your exact board. Only releases with a disk image appear.
-          Already have an <code className="mono">.img.xz</code>? Use a local file.
-        </p>
+        <span className="kicker">Step 1 — Image source</span>
+        <h1 className="stage__title">Choose an image</h1>
       </div>
 
+      <div className="source-options" role="group" aria-label="Image source">
+        <button className={'selectcard' + (localMode ? '' : ' is-selected')}
+          aria-pressed={!localMode} disabled={busyLocal} onClick={() => switchSource(false)}>
+          <span className="selectcard__icon"><Cpu size={22} /></span>
+          <span className="selectcard__body">
+            <span className="selectcard__title">Airwaves OS releases</span>
+            <span className="selectcard__desc">Choose a board and version</span>
+          </span>
+        </button>
+        <button className={'selectcard' + (localMode ? ' is-selected' : '')}
+          aria-pressed={localMode} disabled={busyLocal} onClick={() => switchSource(true)}>
+          <span className="selectcard__icon"><FileUp size={22} /></span>
+          <span className="selectcard__body">
+            <span className="selectcard__title">Custom image</span>
+            <span className="selectcard__desc">Write a file from this computer</span>
+          </span>
+        </button>
+      </div>
+      {localMode ? (
+        <>
+          {localError && <div role="alert" className="banner banner--warn"><AlertTriangle size={18} />{localError}</div>}
+          {localFile ? (
+            <LocalCard file={localFile} busy={busyLocal} onClick={browse} />
+          ) : (
+            <div className="local-pick">
+              <button className="btn btn--primary" disabled={busyLocal} onClick={browse}>
+                <FolderOpen size={17} /> {busyLocal ? 'Checking file…' : 'Choose image file'}
+              </button>
+              <p>Choose an IMG, RAW or ISO disk image. XZ, GZ, ZST and ZIP compression are supported. A ZIP must contain one disk image.</p>
+              <p>Use a trusted image built for your hardware. Flasher can check the file and the write, but can’t guarantee it will boot.</p>
+            </div>
+          )}
+        </>
+      ) : <>
       <div className="toolbar">
         <div className="segmented" role="tablist" aria-label="Release channel">
           {CHANNELS.map((c) => (
@@ -157,9 +205,7 @@ export function ImageStep() {
             </button>
           ))}
         </div>
-        <button className="btn btn--ghost" onClick={browse} disabled={busyLocal}>
-          <FolderOpen size={15} /> Use local file
-        </button>
+        <span className="section__hint">Start with stable for everyday use</span>
       </div>
 
       <div className="searchbar">
@@ -178,8 +224,6 @@ export function ImageStep() {
         )}
       </div>
 
-      {localFile && <LocalCard name={localFile.name} size={localFile.size} comp={localFile.compression} onClick={browse} />}
-
       {catalogLoading && (
         <div className="center-load">
           <span className="spinner" /> Fetching catalog…
@@ -196,8 +240,8 @@ export function ImageStep() {
               <button className="btn btn--ghost btn--small" onClick={() => loadCatalog(true)}>
                 <RotateCw size={13} /> Retry
               </button>
-              <button className="btn btn--ghost btn--small" onClick={browse}>
-                <FolderOpen size={13} /> Use local file
+              <button className="btn btn--ghost btn--small" onClick={() => switchSource(true)}>
+                <FolderOpen size={13} /> Custom image
               </button>
             </div>
           </div>
@@ -311,6 +355,7 @@ export function ImageStep() {
           )}
         </>
       )}
+      </>}
     </div>
   );
 }
@@ -387,37 +432,45 @@ function BoardCard({
   );
 }
 
-function LocalCard({
-  name,
-  size,
-  comp,
-  onClick,
-}: {
-  name: string;
-  size: number;
-  comp: string;
-  onClick: () => void;
-}) {
+function LocalCard({ file, busy, onClick }: { file: LocalImage; busy: boolean; onClick: () => void }) {
+  const { source, chooseLocal } = useFlasher();
+  const valid = validSource(source);
   return (
-    <button className="selectcard is-selected" style={{ width: '100%', marginBottom: '1.1rem' }} onClick={onClick}>
-      <span className="selectcard__check">
-        <Check size={20} />
-      </span>
-      <span className="selectcard__icon">
-        <FileUp size={22} />
-      </span>
-      <span className="selectcard__body">
-        <span className="selectcard__title">Local image</span>
-        <span className="selectcard__desc mono">{name}</span>
-        <span className="selectcard__meta">
-          <span>{formatBytes(size)}</span>
-          <span>·</span>
-          <span>{comp.toUpperCase()}</span>
-          <span>·</span>
-          <span>Click to choose another</span>
+    <>
+      <button className="selectcard is-selected" style={{ width: '100%', marginBottom: '1rem' }} disabled={busy} onClick={onClick}>
+        <span className="selectcard__icon"><FileUp size={22} /></span>
+        <span className="selectcard__body">
+          <span className="selectcard__title image-name">{file.name}</span>
+          {file.archiveEntry && <span className="selectcard__desc image-name">Inside ZIP · {file.archiveEntry}</span>}
+          <span className="selectcard__meta">
+            <span>{formatBytes(file.size)}</span>
+            <span>· {file.compression === 'none' ? 'Uncompressed' : file.compression.toUpperCase()}</span>
+            {file.compression !== 'none' && <span>· {file.extractSize ? formatBytes(file.extractSize) + ' expanded' : 'Size checked before erasing'}</span>}
+          </span>
         </span>
-      </span>
-    </button>
+        <span className="linkbtn">Change file</span>
+      </button>
+      <div className="field">
+        <label className="field__label" htmlFor="sha256">File SHA-256 (optional)</label>
+        <input id="sha256" className="input mono" spellCheck={false} autoComplete="off"
+          value={file.expectedSha256 ?? ''} aria-invalid={!valid} aria-describedby="sha-hint"
+          placeholder="Paste the 64-character checksum from the publisher"
+          onChange={(e) => chooseLocal({ ...file, expectedSha256: e.target.value.trim() || undefined })} />
+        <p id="sha-hint" className={'field__hint' + (valid ? '' : ' is-error')}>
+          {valid ? 'Use the checksum for the selected file, including any compression. A mismatch stops the write.'
+            : 'Enter 64 hexadecimal characters or clear this field to continue.'}
+        </p>
+      </div>
+      <div className="switchrow">
+        <div className="switchrow__text">
+          <strong>This file is an Airwaves OS image</strong>
+          <p>Enable only for a trusted Airwaves OS build to access first-boot settings. Leave off to write other images unchanged.</p>
+        </div>
+        <button role="switch" aria-checked={!!file.airwavesOs} aria-label="This file is an Airwaves OS image"
+          className={file.airwavesOs ? 'switch is-on' : 'switch'}
+          onClick={() => chooseLocal({ ...file, airwavesOs: !file.airwavesOs })} />
+      </div>
+    </>
   );
 }
 

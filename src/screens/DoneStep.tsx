@@ -1,6 +1,7 @@
 import { CheckCircle2, XCircle, RotateCcw, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useFlasher } from '../store';
 import { openExternal } from '../lib/api';
+import { isCustom } from '../types';
 import { isValidHostname } from '../lib/format';
 
 export function DoneStep() {
@@ -9,12 +10,13 @@ export function DoneStep() {
   const verified = useFlasher((s) => s.settings.verifyAfterWrite);
   const ok = !flashError && !cancelled;
 
+  const custom = isCustom(source);
   const hostname = customization.hostname;
   const dashboardUrl = customization.enabled && !flashWarning && isValidHostname(hostname)
     ? `http://${hostname}.local`
     : null;
   const deviceName =
-    source?.kind === 'catalog' ? source.image.name : 'Airwaves OS';
+    source?.kind === 'catalog' ? source.image.name : source?.file.name;
 
   return (
     <div className="stage__inner">
@@ -23,11 +25,11 @@ export function DoneStep() {
           {ok ? <CheckCircle2 size={48} strokeWidth={1.4} /> : <XCircle size={48} strokeWidth={1.4} />}
         </div>
 
-        <h1 className="result__title">{ok ? 'Ready to boot' : cancelled ? 'Flash cancelled' : 'Flash failed'}</h1>
+        <h1 className="result__title">{ok ? (custom ? 'Image written' : 'Ready to boot') : cancelled ? 'Flash cancelled' : 'Flash failed'}</h1>
         <p className="result__msg">
           {ok ? (
             <>
-              {deviceName} was written{verified ? ' and verified' : ''} on{' '}
+              <span className="image-name">{deviceName}</span> was written{verified ? ' and verified' : ''} on{' '}
               <span className="mono">{drive?.device}</span>.
               {!verified && ' Read-back verification was turned off.'}
             </>
@@ -53,6 +55,12 @@ export function DoneStep() {
               <span className="nextstep__n">1</span>
               <p>If the drive is still mounted, eject it before removing it.</p>
             </div>
+            {custom ? (
+              <div className="nextstep">
+                <span className="nextstep__n">2</span>
+                <p>Follow the image publisher’s boot instructions. No Airwaves OS settings were added.</p>
+              </div>
+            ) : <>
             <div className="nextstep">
               <span className="nextstep__n">2</span>
               <p>
@@ -71,6 +79,7 @@ export function DoneStep() {
                 )}
               </p>
             </div>
+            </>}
           </div>
         ) : (
           logs.length > 0 && (
@@ -85,7 +94,7 @@ export function DoneStep() {
           <button className="btn btn--primary" onClick={reset}>
             <RotateCcw size={15} /> Flash another
           </button>
-          {ok && (
+          {ok && !custom && (
             <button className="btn btn--ghost" onClick={() => openExternal(dashboardUrl ?? 'https://docs.airframes.io/docs/aros/setup/')}>
               <ExternalLink size={15} /> {dashboardUrl ? 'Open dashboard' : 'Find my receiver'}
             </button>

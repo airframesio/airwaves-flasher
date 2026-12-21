@@ -1,6 +1,6 @@
 //! Per-OS raw block-device access: unmount, open for writing, reopen for
 //! cache-bypassing verification, and eject. The elevated helper is the only
-//! caller. Regular-file targets are permitted for `--dry-run` testing.
+//! caller on Linux and Windows. File-backed tests bypass device access.
 
 use crate::error::{FlashError, Result};
 use crate::model::DriveInfo;
@@ -52,10 +52,9 @@ pub fn unmount(drive: &DriveInfo) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("diskutil")
-            .args(["unmountDisk", "force", &drive.device])
-            .output();
-        Ok(())
+        let status = std::process::Command::new("diskutil")
+            .args(["unmountDisk", &drive.device]).output()?.status;
+        if status.success() { Ok(()) } else { Err(FlashError::DeviceBusy) }
     }
     #[cfg(target_os = "linux")]
     {
@@ -97,27 +96,22 @@ pub struct DeviceSession {
     pub write_path: String,
     /// whole-disk device, for unmount/eject
     pub device: String,
-    is_file: bool,
+    selected: DriveInfo,
     #[cfg(target_os = "macos")]
     auth: Option<[u8; 32]>,
 }
 
 impl DeviceSession {
     /// Acquire the session. On macOS this shows the single Touch-ID/password
-    /// prompt (unless the target is a regular file, i.e. a dry-run).
+    /// prompt. Dry runs never acquire a device session.
     pub fn acquire(drive: &DriveInfo) -> Result<Self> {
         let write_path = write_path(drive);
-        let is_file = is_regular_file(&drive.device);
         #[cfg(target_os = "macos")]
-        let auth = if is_file {
-            None
-        } else {
-            Some(macos_authopen::preauthorize(&write_path)?)
-        };
+        let auth = Some(macos_authopen::preauthorize(&write_path)?);
         Ok(DeviceSession {
             write_path,
             device: drive.device.clone(),
-            is_file,
+            selected: drive.clone(),
             #[cfg(target_os = "macos")]
             auth,
         })
@@ -130,11 +124,10 @@ impl DeviceSession {
         for attempt in 0..6 {
             // macOS auto-mounts freshly-written volumes; unmount before each try
             // so we can claim the whole raw disk.
+            assert_safe_target(&self.selected)?;
             #[cfg(target_os = "macos")]
-            if !self.is_file {
-                let _ = std::process::Command::new("diskutil")
-                    .args(["unmountDisk", "force", &self.device])
-                    .output();
+            if attempt > 0 {
+                unmount(&self.selected)?;
             }
             match self.open_once() {
                 Ok(f) => return Ok(f),
@@ -154,7 +147,6 @@ impl DeviceSession {
                 return macos_authopen::authopen_with(&self.write_path, form);
             }
         }
-        let _ = self.is_file;
         open_rw(&self.write_path, true)
     }
 }
@@ -433,20 +425,49 @@ pub fn eject_path(device_path: &str) {
     }
 }
 
-/// Independent safety gate run inside the elevated helper: never write a system
-/// or non-removable disk. Regular files (dry-run) are always allowed.
+/// Validate against a fresh native listing rather than trusting request flags.
+/// Match the raw handle too, since it is the actual macOS write destination.
 pub fn assert_safe_target(drive: &DriveInfo) -> Result<()> {
-    if is_regular_file(&drive.device) {
-        return Ok(());
-    }
-    if drive.system {
+    if is_regular_file(&drive.device) || !writable(drive) {
         return Err(FlashError::UnsafeTarget);
     }
-    if !drive.removable {
-        return Err(FlashError::UnsafeTarget);
+    let drives = crate::enumerate::list_drives()?;
+    match drives.iter().find(|d| d.device == drive.device) {
+        Some(current) if same_target(drive, current) => Ok(()),
+        Some(_) => Err(FlashError::UnsafeTarget),
+        None => Err(FlashError::DeviceRemoved),
     }
-    if drive.read_only {
-        return Err(FlashError::UnsafeTarget);
+}
+
+fn writable(drive: &DriveInfo) -> bool {
+    drive.removable && !drive.system && !drive.read_only && drive.size_bytes > 0
+}
+
+fn same_target(selected: &DriveInfo, current: &DriveInfo) -> bool {
+    writable(selected) && writable(current)
+        && selected.id == current.id && selected.device == current.device
+        && selected.raw_device == current.raw_device && selected.bus_type == current.bus_type
+        && selected.description == current.description && selected.size_bytes == current.size_bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn target_must_still_match_and_be_writable() {
+        let selected = DriveInfo {
+            id: "test".into(), device: "target".into(), raw_device: None,
+            description: "SD".into(), size_bytes: 8192, removable: true,
+            system: false, bus_type: None, mountpoints: vec![], read_only: false
+        };
+        assert!(same_target(&selected, &selected));
+        for changed in [
+            DriveInfo { raw_device: Some("other".into()), ..selected.clone() },
+            DriveInfo { description: "replaced".into(), ..selected.clone() },
+            DriveInfo { size_bytes: 0, ..selected.clone() },
+            DriveInfo { read_only: true, ..selected.clone() },
+            DriveInfo { system: true, ..selected.clone() },
+            DriveInfo { removable: false, ..selected.clone() },
+        ] { assert!(!same_target(&selected, &changed)); }
     }
-    Ok(())
 }

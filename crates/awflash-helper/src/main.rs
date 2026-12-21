@@ -64,7 +64,7 @@ fn append_line(path: &str, p: &FlashProgress) {
 
 fn main() {
     let args = parse_args();
-    let _ = args.dry_run; // dry-run is enforced by passing a regular-file device path
+    let run = if args.dry_run { flash::run_dry_run } else { flash::run_flash };
 
     let req: FlashRequest = match fs::read_to_string(&args.request) {
         Ok(s) => match serde_json::from_str(&s) {
@@ -111,10 +111,13 @@ fn main() {
     let progress_path = args.progress_file.clone();
     let mut emit = move |p: FlashProgress| append_line(&progress_path, &p);
 
-    match flash::run_flash(&req, &mut emit, &cancel) {
+    match run(&req, &mut emit, &cancel) {
         Ok(()) => exit(0),
         Err(e) => {
-            let mut p = FlashProgress::new(FlashPhase::Error, e.to_string());
+            let phase = if matches!(e, awflash_core::FlashError::Cancelled) {
+                FlashPhase::Cancelled
+            } else { FlashPhase::Error };
+            let mut p = FlashProgress::new(phase, e.to_string());
             p.message = format!("[{}] {}", e.kind(), e);
             append_line(&args.progress_file, &p);
             exit(1);

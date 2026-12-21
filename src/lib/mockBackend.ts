@@ -45,8 +45,8 @@ export const mockDrives: DriveInfo[] = [
 ];
 
 export const mockLocalImage: LocalImage = {
-  path: '/Users/you/Downloads/Airwaves_OS_uefi-x86-1.0.37.img.xz',
-  name: 'Airwaves_OS_uefi-x86-1.0.37.img.xz',
+  path: '/Users/you/Downloads/receiver-backup.img.xz',
+  name: 'receiver-backup.img.xz',
   size: 740_000_000,
   compression: 'xz',
   extractSize: 2_900_000_000,
@@ -69,10 +69,11 @@ export function runMockFlash(
       : req.source.file.extractSize ?? req.source.file.size;
 
   const phases: Array<{ phase: FlashProgress['phase']; secs: number; msg: string }> = [
-    { phase: 'preparing', secs: 1.2, msg: 'Unmounting target volume...' },
+    { phase: 'preparing', secs: 1.2, msg: 'Preparing image…' },
     ...(req.source.kind === 'catalog'
       ? [{ phase: 'downloading' as const, secs: 4, msg: 'Downloading image' }]
       : []),
+    { phase: 'checking', secs: 1, msg: 'Checking image integrity and expanded size…' },
     { phase: 'writing', secs: 6, msg: 'Writing image to device' },
     ...(req.verify ? [{ phase: 'verifying' as const, secs: 3, msg: 'Verifying written data' }] : []),
     ...(req.customization.enabled
@@ -114,7 +115,7 @@ export function runMockFlash(
             bytesTotal: total,
             speedBps: 0,
             etaSecs: 0,
-            message: 'Airwaves OS is ready. Insert the card and power on.',
+            message: 'Image written.',
           });
           log('Flash complete.');
           return;

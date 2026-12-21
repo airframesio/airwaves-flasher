@@ -45,8 +45,7 @@ export async function pickLocalImage(): Promise<LocalImage | null> {
     multiple: false,
     directory: false,
     filters: [
-      { name: 'Disk images', extensions: ['img', 'iso', 'xz', 'gz', 'zst', 'zip'] },
-      { name: 'All files', extensions: ['*'] },
+      { name: 'Disk images', extensions: ['img', 'raw', 'iso', 'xz', 'gz', 'zst', 'zstd', 'zip'] },
     ],
   });
   if (!path || typeof path !== 'string') return null;

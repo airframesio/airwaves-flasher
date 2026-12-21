@@ -122,6 +122,16 @@ pub struct LocalImage {
     pub compression: Compression,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    /// Optional checksum of the original file, including its compression.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_sha256: Option<String>,
+    /// Only a deliberate opt-in allows local files to receive first-boot settings.
+    #[serde(default)]
+    pub airwaves_os: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +167,8 @@ pub struct Customization {
 pub enum ImageSource {
     Catalog { image: CatalogImage },
     Local { file: LocalImage },
+    /// Native handoff after download. Retain both hashes and the storage minimum.
+    Downloaded { image: CatalogImage, path: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +190,7 @@ pub struct FlashRequest {
 pub enum FlashPhase {
     Preparing,
     Downloading,
+    Checking,
     Writing,
     Verifying,
     Configuring,

@@ -3773,7 +3773,7 @@ export const armbianDevices: CatalogDevice[] = [
 ];
 
 /** Published sample for the browser mock only. */
-export const sampleUpdated = '2026-12-21T08:13:09Z';
+export const sampleUpdated = "2026-12-21T08:13:09Z";
 export const airwavesImages: CatalogImage[] = [
   {
     "id": "rpi4b-stable-1.0.77",

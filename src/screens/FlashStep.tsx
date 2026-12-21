@@ -7,6 +7,7 @@ import { formatBytes, formatDuration, formatSpeed } from '../lib/format';
 const ALL_PHASES: { key: FlashPhase; label: string }[] = [
   { key: 'preparing', label: 'Prepare' },
   { key: 'downloading', label: 'Download' },
+  { key: 'checking', label: 'Check image' },
   { key: 'writing', label: 'Write' },
   { key: 'verifying', label: 'Verify' },
   { key: 'configuring', label: 'Configure' },
@@ -72,7 +73,7 @@ export function FlashStep() {
 
         <div className="flash__stats">
           <div className="flash__stat mono">
-            <span>Written</span>
+            <span>{p?.phase === 'downloading' ? 'Downloaded' : p?.phase === 'checking' ? 'Checked' : p?.phase === 'verifying' ? 'Verified' : 'Written'}</span>
             {formatBytes(p?.bytesProcessed ?? 0)} / {formatBytes(p?.bytesTotal ?? 0)}
           </div>
           <div className="flash__stat mono">

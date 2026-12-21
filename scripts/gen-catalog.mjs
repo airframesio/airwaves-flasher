@@ -174,7 +174,7 @@ import type { CatalogDevice, CatalogImage } from '../types';
 export const armbianDevices: CatalogDevice[] = ${JSON.stringify(devices, null, 2)};
 
 /** Published sample for the browser mock only. */
-export const sampleUpdated = '${published.updated}';
+export const sampleUpdated = ${JSON.stringify(published.updated)};
 export const airwavesImages: CatalogImage[] = ${JSON.stringify(images, null, 2)};
 `;
 mkdirSync(join(repo, 'src', 'data'), { recursive: true });

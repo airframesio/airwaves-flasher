@@ -73,11 +73,26 @@ export interface LocalImage {
   compression: Compression;
   /** uncompressed size if we could determine it */
   extractSize?: number;
+  archiveEntry?: string;
+  modified?: string;
+  expectedSha256?: string;
+  /** Explicit opt-in for a trusted local Airwaves OS release. */
+  airwavesOs?: boolean;
 }
 
 export type ImageSource =
   | { kind: 'catalog'; image: CatalogImage }
   | { kind: 'local'; file: LocalImage };
+
+export function isCustom(source: ImageSource | null) {
+  return source?.kind === 'local' && !source.file.airwavesOs;
+}
+
+export function validSource(source: ImageSource | null) {
+  if (!source) return false;
+  return source.kind === 'catalog' || !source.file.expectedSha256 ||
+    /^[0-9a-f]{64}$/i.test(source.file.expectedSha256);
+}
 
 /* ---- storage devices ----------------------------------------------------- */
 
@@ -142,6 +157,7 @@ export type FlashPhase =
   | 'idle'
   | 'preparing'
   | 'downloading'
+  | 'checking'
   | 'writing'
   | 'verifying'
   | 'configuring'

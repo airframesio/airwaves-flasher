@@ -1,0 +1,73 @@
+// Exercise the production bundle with its browser-only simulator. All requests
+// are fulfilled locally. No Tauri, device permissions or network are needed.
+import { strict as assert } from 'node:assert';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1040, height: 720 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== 'mock.test') return route.abort();
+    const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    return route.fulfill({ path: path.resolve('dist', file) });
+  });
+  page.setDefaultTimeout(10000);
+  await page.goto('http://mock.test/');
+  const button = (name) => page.getByRole('button', { name });
+  const see = (text) => page.getByText(text).first().waitFor({ state: 'visible', timeout: 25000 });
+
+  await see('Ready to flash');
+  await button(/Raspberry Pi 3 \/ 4/).first().click();
+  await button('Next').click();
+  await button(/SanDisk/).click();
+  await button('Next').click();
+  await see('Pre-configure the device');
+  await page.getByRole('switch').first().click();
+  await button('Back').click();
+  await button('Back').click();
+
+  await button(/Custom image/).click();
+  assert(await button('Next').isDisabled());
+  await button('Choose image file').click();
+  await see('Change file');
+  const hash = page.getByLabel('File SHA-256');
+  await hash.fill('wrong checksum');
+  assert(await button('Next').isDisabled());
+  await hash.fill('a'.repeat(64));
+  assert(await button('Next').isEnabled());
+  await button('Next').click();
+  await see('SanDisk Extreme');
+  assert(await button('Next').isDisabled());
+  await button(/SanDisk/).click();
+  await button('Next').click();
+  await see('Check the image and drive');
+  await button('Write custom image').click();
+  await see('Erase and write?');
+  assert((await page.locator('.modal').innerText()).includes('receiver-backup.img.xz'));
+  await button('Erase & write').click();
+  await see('Checking image integrity');
+  await see('Image written');
+  assert.equal(await button('Find my receiver').count(), 0);
+
+  await button('Flash another').click();
+  await button(/Custom image/).click();
+  await button('Choose image file').click();
+  await page.getByRole('switch', { name: 'This file is an Airwaves OS image' }).click();
+  await button('Next').click();
+  await button(/Kingston/).click();
+  await button('Next').click();
+  await see('Pre-configure the device');
+  assert.equal(await page.getByRole('switch').first().getAttribute('aria-checked'), 'false');
+  await button('Write Airwaves OS').click();
+  await button('Erase & write').click();
+  await button('Cancel').click();
+  await see('Flash cancelled');
+  assert.deepEqual(errors, []);
+  console.log('Release, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');
+} finally {
+  await browser.close();
+}

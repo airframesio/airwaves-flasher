@@ -28,7 +28,7 @@ Dark and light themes both ship.
   URL) listing every board image per channel (stable / beta / dev), with sizes,
   checksums and release notes. The default catalog also pulls new board images
   from the 50 most recent Airwaves OS releases. Either source can work by itself.
-  Custom catalogs are not enriched. You can always pick a **local file**.
+  Custom catalogs are not enriched. You can always pick a **custom image**.
 - **Every Armbian board** — the board picker lists all ~314 platforms Armbian
   supports (generated from `armbian-build` via `scripts/gen-catalog.mjs`). Boards
   with a published Airwaves OS image are shown first; the rest are searchable and
@@ -36,6 +36,16 @@ Dark and light themes both ship.
   dropdown that defaults to the channel's latest.
 - **Safe drive selection** — lists removable drives only; system/internal disks
   are hidden and the elevated writer re-validates the target independently.
+- **Custom image** — pick a local IMG, RAW or ISO, including XZ, gzip, Zstandard
+  and single-image ZIP files. No board selection, catalog access or account is
+  required. Enter the publisher’s SHA-256 for the selected file if available.
+  Only enable **This file is an Airwaves OS image** for a trusted Airwaves OS
+  build when you want to pre-configure it. Other local images bypass provisioning.
+- **Preflight** — stream the whole image before erasing to check decoding,
+  integrity, expanded capacity and alignment. The writer uses the same open
+  file for both passes, compares their SHA-256 digests and checks the target
+  again before opening it. No temporary copy of the expanded image is needed.
+  A matching write cannot establish bootability or hardware compatibility.
 - **Streaming write** — downloads (or opens) the image, decompresses
   `.xz` / `.gz` / `.zst` / `.zip` **on the fly** (never staging a decompressed
   copy), writes the raw device, flushes, then **reads back and verifies** by
@@ -73,8 +83,7 @@ awflash-helper (elevated CLI)
 | `src-tauri` | the unprivileged Tauri app: commands + flash orchestrator + window chrome |
 | `src/` | React 19 + Zustand wizard (runs against a mock in a plain browser) |
 
-Escalation is OS-native: macOS `osascript … with administrator privileges`
-(Touch ID), Linux `pkexec` → `sudo` → `doas`, Windows `Start-Process -Verb RunAs`
+macOS uses Authorization Services and authopen in the app. Linux uses `pkexec` → `sudo` → `doas`, Windows `Start-Process -Verb RunAs`
 (UAC). See `docs/RESEARCH-PLAN.md` for the full design and rationale.
 
 ---
@@ -97,6 +106,10 @@ pnpm tauri dev
 ```
 
 Run `cargo test --locked -p awflash-core` and `pnpm build` for offline checks.
+With Chrome installed, `node scripts/check-wizard.mjs` tests the production
+web bundle against simulated media. The helper’s `--dry-run` requires an
+unused output filename and creates it exclusively. It never unmounts or
+opens a physical target. The normal writer refuses regular files.
 For distributable bundles, use the tag workflow. It stages the target-specific
 helper and applies `src-tauri/tauri.release.conf.json`. Plain local builds lack
 the packaged helper needed on Linux and Windows. Keep releases in draft until
@@ -122,7 +135,7 @@ LiveUSB, update archives, drafts and assets without a valid SHA-256 digest.
 The most recent flashable image can trail the latest dashboard update.
 
 `downloadSha256` checks compressed downloads, including cache hits. Custom
-images without a digest require an exact positive `downloadSize` and bypass
+catalog entries without a digest require an exact positive `downloadSize` and bypass
 the cache. Drives with unknown capacity cannot be selected.
 `sha256` refers to the uncompressed image. The writer verifies the bytes
 read back from the device against the stream it wrote when verification is enabled.
@@ -143,8 +156,7 @@ are always hidden, stable/beta require `>= 1.0.37`, and dev also permits earlier
 
 ## Status / verification
 
-- **Frontend** — complete and verified end-to-end in the browser (both themes),
-  every wizard screen.
+- **Frontend** — simulated release and custom-image flows run in Chrome in CI.
 - **Rust backend** — the read-only commands (catalog + GitHub fallback, drive
   enumeration, image inspection incl. xz uncompressed-size parsing, SSH-key
   detection) and the full write/verify/customize pipeline are implemented and

@@ -10,6 +10,8 @@ import {
   type LocalImage,
   DEFAULT_CATALOG_URL,
   defaultCustomization,
+  isCustom,
+  validSource,
 } from './types';
 import * as api from './lib/api';
 import { isSupportedImage } from './lib/format';
@@ -167,9 +169,11 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     });
   },
 
-  chooseLocal: (file) => set({ source: { kind: 'local', file }, drive: null }),
+  chooseLocal: (file) => set({
+    source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
+  }),
 
-  clearSource: () => set({ source: null, drive: null }),
+  clearSource: () => set({ source: null, drive: null, customization: defaultCustomization() }),
 
   chooseDrive: (d) => set({ drive: d }),
 
@@ -186,7 +190,8 @@ export const useFlasher = create<FlasherState>((set, get) => ({
 
   beginFlash: async () => {
     const { source, drive, customization, settings } = get();
-    if (!source || !drive) return;
+    if (!source || !validSource(source) || !drive || !drive.removable || drive.system ||
+        drive.readOnly || !(drive.sizeBytes > 0) || get().step !== 'customize') return;
     set({ step: 'flash', flashError: null, flashWarning: null, logs: [], progress: { phase: 'preparing', fraction: 0, bytesProcessed: 0, bytesTotal: 0, speedBps: 0, etaSecs: 0, message: 'Preparing…' } });
 
     unsubProgress?.();
@@ -210,7 +215,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
       await api.startFlash({
         source,
         device: drive,
-        customization,
+        customization: isCustom(source) || !customization.enabled ? defaultCustomization() : customization,
         verify: settings.verifyAfterWrite,
         eject: settings.ejectWhenDone,
         cacheSeconds: Math.max(0, Math.round((settings.cacheHours || 0) * 3600)),

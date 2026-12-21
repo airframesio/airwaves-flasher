@@ -22,7 +22,7 @@ function driveIcon(bus?: string) {
 }
 
 function driveWarning(d: DriveInfo, minBytes: number): string | null {
-  if (d.system) return 'System disk — protected';
+  if (!d.removable || d.system) return 'System disk — protected';
   if (d.readOnly) return 'Read-only';
   if (!Number.isFinite(d.sizeBytes) || d.sizeBytes <= 0) return 'Unknown capacity — reconnect the drive';
   if (d.sizeBytes < minBytes) return `Too small — needs ≥ ${formatBytes(minBytes)}`;
@@ -32,18 +32,20 @@ function driveWarning(d: DriveInfo, minBytes: number): string | null {
 export function StorageStep() {
   const { drive, source, chooseDrive } = useFlasher();
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const minBytes = useMemo(() => {
     if (source?.kind === 'catalog')
-      return source.image.minStorageBytes ?? source.image.extractSize;
-    if (source?.kind === 'local') return source.file.extractSize ?? source.file.size;
+      return Math.max(source.image.minStorageBytes ?? 0, source.image.extractSize || 0);
+    if (source?.kind === 'local') return Math.ceil((source.file.extractSize ?? 0) / 4096) * 4096;
     return 0;
   }, [source]);
 
   async function refresh() {
     try {
       const list = await listDrives();
+      setScanError(null);
       setDrives(list);
       // A second device can reuse the path of a previously selected drive.
       const sel = useFlasher.getState().drive;
@@ -51,6 +53,10 @@ export function StorageStep() {
         d.id === sel.id && d.device === sel.device && d.description === sel.description &&
         d.sizeBytes === sel.sizeBytes && !driveWarning(d, minBytes)
       )) chooseDrive(null);
+    } catch (e) {
+      setDrives([]);
+      chooseDrive(null);
+      setScanError(String(e));
     } finally {
       setLoading(false);
     }
@@ -69,7 +75,9 @@ export function StorageStep() {
         <span className="kicker">Step 2 — Storage device</span>
         <h1 className="stage__title">Choose where to write</h1>
         <p className="stage__lede">
-          Insert a 16 GB or larger SD card or USB drive. Check its name and capacity below.
+          {source?.kind === 'local'
+            ? (minBytes ? 'Choose a drive with at least ' + formatBytes(minBytes) + ' of storage.' : 'Flasher will check the expanded size before erasing the drive.')
+            : 'Insert a 16 GB or larger SD card or USB drive.'}{' '}
           Internal and system disks are hidden for safety.
         </p>
       </div>
@@ -100,7 +108,8 @@ export function StorageStep() {
         </div>
       )}
 
-      {!loading && drives.length === 0 && (
+      {scanError && <div className="banner banner--warn" role="alert">Couldn't scan for drives. {scanError}</div>}
+      {!loading && !scanError && drives.length === 0 && (
         <div className="empty">
           <Search size={42} strokeWidth={1.2} />
           <div className="empty__title">No removable drives found</div>
