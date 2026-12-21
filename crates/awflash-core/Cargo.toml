@@ -20,7 +20,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "fs
 liblzma = { version = "0.3", features = ["static"] }
 flate2 = "1"
 zstd = "0.13"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 # partition-table parsing + in-place FAT editing (no OS mount needed)
 gpt = "4"

@@ -35,7 +35,8 @@ pub(crate) fn zip_member<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Re
     let mut selected = None;
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i).map_err(zip_error)?;
-        if !entry.is_file() || !disk_name(entry.name()) || entry.name().starts_with("__MACOSX/") {
+        let name = entry.name().map_err(zip_error)?;
+        if !entry.is_file() || !disk_name(&name) || name.starts_with("__MACOSX/") {
             continue;
         }
         if entry.encrypted() || entry.size() == 0 || selected.replace(i).is_some() {
@@ -113,7 +114,7 @@ pub(crate) fn inspect_open(
             let mut archive = zip::ZipArchive::new(&mut *f).map_err(zip_error)?;
             let idx = zip_member(&mut archive)?;
             let entry = archive.by_index(idx).map_err(zip_error)?;
-            (Some(entry.size()), Some(entry.name().to_owned()))
+            (Some(entry.size()), Some(entry.name().map_err(zip_error)?.into_owned()))
         }
         Compression::Xz => (xz_uncompressed_size(f).ok(), None),
         _ => (None, None),

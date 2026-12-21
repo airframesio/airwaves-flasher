@@ -17,7 +17,7 @@ try {
   });
   page.setDefaultTimeout(10000);
   await page.goto('http://mock.test/');
-  const button = (name) => page.getByRole('button', { name });
+  const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
   const see = (text) => page.getByText(text).first().waitFor({ state: 'visible', timeout: 25000 });
 
   await see('Ready to flash');
@@ -49,7 +49,7 @@ try {
   await see('Erase and write?');
   assert((await page.locator('.modal').innerText()).includes('receiver-backup.img.xz'));
   await button('Erase & write').click();
-  await see('Checking image integrity');
+  await see('Checking image integrity and expanded size');
   await see('Image written');
   assert.equal(await button('Find my receiver').count(), 0);
 
@@ -64,7 +64,7 @@ try {
   assert.equal(await page.getByRole('switch').first().getAttribute('aria-checked'), 'false');
   await button('Write Airwaves OS').click();
   await button('Erase & write').click();
-  await button('Cancel').click();
+  await page.locator('.flash').getByRole('button', { name: 'Cancel' }).click();
   await see('Flash cancelled');
   assert.deepEqual(errors, []);
   console.log('Release, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');

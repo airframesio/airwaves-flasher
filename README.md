@@ -90,7 +90,7 @@ macOS uses Authorization Services and authopen in the app. Linux uses `pkexec` â
 
 ## Develop
 
-Prerequisites: Node 20+, pnpm, Rust 1.77+, and the Tauri 2 system deps for your
+Prerequisites: Node 20+, pnpm, Rust 1.89+, and the Tauri 2 system deps for your
 OS (https://tauri.app/start/prerequisites).
 
 ```bash
