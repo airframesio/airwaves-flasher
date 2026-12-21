@@ -6,11 +6,12 @@ import { TitleBar } from './components/TitleBar';
 import { StepRail } from './components/StepRail';
 import { ImageStep } from './screens/ImageStep';
 import { StorageStep } from './screens/StorageStep';
+import { CustomReview } from './screens/CustomReview';
 import { CustomizeStep } from './screens/CustomizeStep';
 import { FlashStep } from './screens/FlashStep';
 import { DoneStep } from './screens/DoneStep';
 import { formatBytes } from './lib/format';
-import { DEFAULT_CATALOG_URL } from './types';
+import { DEFAULT_CATALOG_URL, isCustom, validSource } from './types';
 import { Select } from './components/Select';
 import './styles/app.css';
 
@@ -36,7 +37,7 @@ export default function App() {
   const screen = {
     image: <ImageStep />,
     storage: <StorageStep />,
-    customize: <CustomizeStep />,
+    customize: isCustom(source) ? <CustomReview /> : <CustomizeStep />,
     flash: <FlashStep />,
     done: <DoneStep />,
   }[step];
@@ -92,7 +93,7 @@ export default function App() {
                   </button>
                 )}
                 {step === 'image' && (
-                  <button className="btn btn--primary" disabled={!source} onClick={store.next}>
+                  <button className="btn btn--primary" disabled={!validSource(source) || (source?.kind === 'catalog' && store.catalogLoading)} onClick={store.next}>
                     Next <ArrowRight size={15} className="btn__arrow" />
                   </button>
                 )}
@@ -107,7 +108,7 @@ export default function App() {
                     disabled={!source || !drive}
                     onClick={() => setConfirm(true)}
                   >
-                    <Flame size={15} /> Write Airwaves OS
+                    <Flame size={15} /> {isCustom(source) ? 'Write custom image' : 'Write Airwaves OS'}
                   </button>
                 )}
               </div>
@@ -137,6 +138,8 @@ export default function App() {
 
 function ConfirmErase({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   const drive = useFlasher((s) => s.drive)!;
+  const source = useFlasher((s) => s.source)!;
+  const verify = useFlasher((s) => s.settings.verifyAfterWrite);
   return (
     <motion.div
       className="modal-scrim"
@@ -158,8 +161,10 @@ function ConfirmErase({ onCancel, onConfirm }: { onCancel: () => void; onConfirm
           <span className="modal__title">Erase and write?</span>
         </div>
         <div className="modal__body">
-          Everything on this device will be <strong>permanently erased</strong> and replaced with
-          Airwaves OS.
+          Everything on this device will be <strong>permanently erased</strong> and replaced with{' '}
+          <strong className="image-name">{source.kind === 'local' ? source.file.name : source.image.name}</strong>.
+          {source.kind === 'local' && source.file.archiveEntry && <p className="image-name">Inside ZIP · {source.file.archiveEntry}</p>}
+          {!verify && <p>Read-back verification is off.</p>}
           <div className="modal__target">
             {drive.description || 'Storage device'} · {formatBytes(drive.sizeBytes)}
             <br />

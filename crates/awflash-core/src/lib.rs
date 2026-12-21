@@ -20,3 +20,4 @@ pub mod sshkeys;
 
 pub use error::{FlashError, Result};
 pub use model::*;
+mod source;

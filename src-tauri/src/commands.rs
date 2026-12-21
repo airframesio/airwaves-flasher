@@ -14,7 +14,9 @@ pub async fn fetch_catalog(url: String) -> Result<Catalog, String> {
 
 #[tauri::command]
 pub fn list_drives() -> Result<Vec<DriveInfo>, String> {
-    enumerate::list_drives().map_err(|e| e.to_string())
+    enumerate::list_drives()
+        .map(|list| list.into_iter().filter(|d| d.removable && !d.system).collect())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

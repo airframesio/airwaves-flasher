@@ -21,7 +21,7 @@ pub enum FlashError {
     #[error("verification failed — the card may be counterfeit or failing")]
     VerifyMismatch,
 
-    #[error("the selected device is a system or non-removable disk and was refused")]
+    #[error("drive changed, is protected or cannot be identified safely — reselect it")]
     UnsafeTarget,
 
     #[error("download failed: {0}")]

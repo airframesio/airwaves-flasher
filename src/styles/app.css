@@ -1369,3 +1369,60 @@
   align-items: center;
   gap: 0.4rem;
 }
+
+/* Image source and the review step share the same compact two-column layout. */
+.source-options, .review-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin: 0 0 1.25rem;
+}
+.source-options .selectcard {
+  padding: 0.9rem;
+  align-items: center;
+}
+.source-options .selectcard__desc, .source-options .selectcard__title {
+  display: block;
+}
+.source-options .is-selected .selectcard__icon {
+  background: var(--amber);
+  color: var(--btn-ink);
+  border-color: var(--amber);
+}
+.image-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.local-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 1.7rem;
+  gap: 0.8rem;
+  border: 1px dashed var(--line-strong);
+  background: var(--wash);
+  color: var(--cream-dim);
+}
+.local-pick p {
+  font-size: 0.86rem;
+  max-width: 54ch;
+  line-height: 1.5;
+}
+.review-pair > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--cream-dim);
+  font-size: 0.85rem;
+}
+.review-pair .kicker {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.review-pair strong { color: var(--cream); font-size: 1rem; }
+.modal__body { overflow-wrap: anywhere; }

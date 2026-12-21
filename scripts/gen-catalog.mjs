@@ -2,12 +2,12 @@
 /*
  * Generates the Airwaves OS flasher catalog data from the Armbian board configs.
  *
- *   node scripts/gen-catalog.mjs [path-to-armbian-build]
+ *   node scripts/gen-catalog.mjs [path-to-armbian-build | --images-only] [path-to-flasher/catalog.json]
  *
  * Reads <armbian>/config/boards/*.{conf,csc,wip,eos,tvb} and emits:
  *   - src/data/armbianBoards.ts   (armbianDevices + airwavesImages, used by the
  *                                  mock and merged into the live catalog's board list)
- *   - docs/catalog.example.json   (a complete, ready-to-publish catalog)
+ *   - docs/catalog.example.json   (browser demo with a sample of published images)
  *
  * Re-run whenever the Armbian board set or the Airwaves image set changes.
  */
@@ -118,8 +118,10 @@ function canonicalVendor(v) {
   return VENDOR_ALIAS[v.toLowerCase()] ?? v;
 }
 
-const files = readdirSync(boardsDir).filter((f) => /\.(conf|csc|wip|eos|tvb)$/.test(f));
-const devices = [];
+const imagesOnly = process.argv[2] === '--images-only';
+const example = join(repo, 'docs', 'catalog.example.json');
+const files = imagesOnly ? [] : readdirSync(boardsDir).filter((f) => /\.(conf|csc|wip|eos|tvb)$/.test(f));
+const devices = imagesOnly ? JSON.parse(readFileSync(example, 'utf8')).devices : [];
 for (const file of files) {
   const ext = file.split('.').pop();
   const id = file.slice(0, -(ext.length + 1));
@@ -141,7 +143,7 @@ for (const file of files) {
 
 // curated overrides for the Tier-1 Airwaves boards (nicer copy + badges)
 const OVERRIDES = {
-  rpi4b: { name: 'Raspberry Pi 3 / 4 / 5', description: 'The most popular feeder board. 64-bit, great SDR support.', icon: 'rpi', vendor: 'Raspberry Pi', tags: ['supported', 'popular'] },
+  rpi4b: { name: 'Raspberry Pi 3 / 4', description: '64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.', icon: 'rpi', vendor: 'Raspberry Pi', tags: ['supported', 'popular'] },
   'rock-5b': { name: 'Radxa Rock 5B', description: 'High-performance RK3588 board for demanding multi-band stations.', icon: 'rock', vendor: 'Radxa', tags: ['supported'] },
   orangepi5: { name: 'Orange Pi 5', description: 'Compact RK3588S board, a strong value feeder.', icon: 'orangepi', vendor: 'Orange Pi', tags: ['supported'] },
   'uefi-x86': { name: 'PC / Mini-PC (x86 UEFI)', description: 'Any 64-bit UEFI PC or mini-PC.', icon: 'x86', arch: 'amd64', vendor: 'PC / x86', tags: ['supported', 'popular'] },
@@ -149,58 +151,19 @@ const OVERRIDES = {
 for (const d of devices) if (OVERRIDES[d.id]) Object.assign(d, OVERRIDES[d.id]);
 devices.sort((a, b) => a.name.localeCompare(b.name));
 
-// ---- Airwaves OS image set ------------------------------------------------
-// board, channel, version, downloadSize, extractSize
-const IMG = [
-  ['rpi4b', 'stable', '1.0.38', 614e6, 2.41e9],
-  ['rpi4b', 'stable', '1.0.37', 612e6, 2.40e9],
-  ['uefi-x86', 'stable', '1.0.38', 742e6, 2.91e9],
-  ['uefi-x86', 'stable', '1.0.37', 740e6, 2.90e9],
-  ['rock-5b', 'stable', '1.0.37', 690e6, 2.60e9],
-  ['orangepi5', 'stable', '1.0.37', 678e6, 2.55e9],
-  ['rpi4b', 'beta', '1.0.39', 616e6, 2.42e9],
-  ['uefi-x86', 'beta', '1.0.39', 744e6, 2.92e9],
-  // last 3 dev builds
-  ['rpi4b', 'dev', '1.0.24', 600e6, 2.38e9],
-  ['rpi4b', 'dev', '1.0.23', 599e6, 2.37e9],
-  ['rpi4b', 'dev', '1.0.22', 598e6, 2.36e9],
-  ['uefi-x86', 'dev', '1.0.24', 730e6, 2.88e9],
-  ['uefi-x86', 'dev', '1.0.23', 729e6, 2.87e9],
-  ['uefi-x86', 'dev', '1.0.22', 728e6, 2.86e9],
-  ['rock-5b', 'dev', '1.0.24', 685e6, 2.59e9],
-  ['orangepi5', 'dev', '1.0.24', 675e6, 2.54e9],
-];
-const RELEASED = {
-  '1.0.39': '2026-06-17', '1.0.38': '2026-06-16', '1.0.37': '2026-06-16',
-  '1.0.24': '2026-06-10', '1.0.23': '2026-06-10', '1.0.22': '2026-06-10',
-};
-const ASSET_SLUG = { rpi4b: 'raspberrypi-3-4-5' }; // release asset naming differs from board id
-const SHORT = { rpi4b: 'Raspberry Pi', 'rock-5b': 'Rock 5B', orangepi5: 'Orange Pi 5', 'uefi-x86': 'x86 UEFI' };
-
-const images = IMG.map(([device, channel, v, dl, ex]) => {
-  const slug = ASSET_SLUG[device] ?? device;
-  return {
-    id: `${device}-${channel}-${v}`,
-    device,
-    channel,
-    osVersion: v,
-    codename: 'Sideband',
-    name: `Airwaves OS ${v} (${SHORT[device] ?? device})`,
-    released: RELEASED[v],
-    notesUrl: `https://github.com/airframesio/airwaves-os/releases/tag/v${v}`,
-    url: `https://github.com/airframesio/airwaves-os/releases/download/v${v}/Airwaves_OS_${slug}-${v}.img.xz`,
-    compression: 'xz',
-    downloadSize: Math.round(dl),
-    extractSize: Math.round(ex),
-    minStorageBytes: 4 * 1024 * 1024 * 1024,
-  };
-});
-// mark newest per device+channel
-const cmp = (a, b) => a.split('.').map(Number).reduce((acc, n, i) => acc || n - b.split('.').map(Number)[i], 0);
-for (const img of images) {
-  const peers = images.filter((x) => x.device === img.device && x.channel === img.channel);
-  img.latest = peers.every((p) => cmp(img.osVersion, p.osVersion) >= 0);
+// Keep a small browser demo. Never construct download URLs or invent releases.
+const published = JSON.parse(readFileSync(process.argv[3] || example, 'utf8'));
+const images = [];
+const counts = new Map();
+for (const image of published.images) {
+  if (!Object.hasOwn(OVERRIDES, image.device)) continue;
+  const key = image.device + '/' + image.channel;
+  const count = counts.get(key) || 0;
+  if (count >= 2) continue;
+  images.push({ ...image, extractSize: image.extractSize ?? 0 });
+  counts.set(key, count + 1);
 }
+if (!images.length) throw new Error('No published sample images');
 
 // ---- emit -----------------------------------------------------------------
 const ts = `// AUTO-GENERATED by scripts/gen-catalog.mjs — do not edit by hand.
@@ -210,7 +173,8 @@ import type { CatalogDevice, CatalogImage } from '../types';
 /** Every board Armbian supports, as flasher board options. */
 export const armbianDevices: CatalogDevice[] = ${JSON.stringify(devices, null, 2)};
 
-/** Airwaves OS images currently published per board + channel. */
+/** Published sample for the browser mock only. */
+export const sampleUpdated = ${JSON.stringify(published.updated)};
 export const airwavesImages: CatalogImage[] = ${JSON.stringify(images, null, 2)};
 `;
 mkdirSync(join(repo, 'src', 'data'), { recursive: true });
@@ -219,11 +183,11 @@ writeFileSync(join(repo, 'src', 'data', 'armbianBoards.ts'), ts);
 const catalog = {
   schema: 1,
   name: 'Airwaves OS',
-  updated: '2026-06-17T00:00:00Z',
+  updated: published.updated,
   channels: ['stable', 'beta', 'dev'],
   devices,
   images,
-  source: 'remote',
+  source: 'bundled',
 };
 writeFileSync(join(repo, 'docs', 'catalog.example.json'), JSON.stringify(catalog, null, 2) + '\n');
 

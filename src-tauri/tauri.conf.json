@@ -31,8 +31,8 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Write Airwaves OS to SD cards and USB drives.",
-    "longDescription": "A simple, attractive cross-platform tool to download, write and verify Airwaves OS images for Raspberry Pi, Rock 5B, Orange Pi 5 and x86 PCs — and pre-configure WiFi, hostname, SSH and the update channel for headless first boot.",
+    "shortDescription": "Write Airwaves OS or a custom disk image to SD cards and USB drives.",
+    "longDescription": "Write and verify Airwaves OS releases or local IMG, RAW and ISO images. Set up Wi-Fi, hostname, SSH and updates for Airwaves OS first boot.",
     "publisher": "Airframes",
     "copyright": "© 2026 Airframes",
     "icon": [

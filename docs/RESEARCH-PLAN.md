@@ -174,7 +174,7 @@ The Rust serde model (`catalog.rs`) mirrors `types.ts` exactly (camelCase via `#
   "devices": [
     {
       "id": "rpi4b",
-      "name": "Raspberry Pi 3 / 4 / 5",
+      "name": "Raspberry Pi 3 / 4",
       "description": "64-bit ARM. The default feeder board.",
       "icon": "rpi",
       "arch": "arm64",

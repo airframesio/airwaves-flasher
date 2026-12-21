@@ -37,10 +37,10 @@ pub fn open_stream(mut reader: ImageReader, hint: Compression) -> io::Result<Ima
     }
     let combined = Cursor::new(head).chain(reader);
     Ok(match comp {
-        Compression::Xz => Box::new(XzDecoder::new(combined)),
+        Compression::Xz => Box::new(XzDecoder::new_multi_decoder(combined)),
         Compression::Gz => Box::new(MultiGzDecoder::new(combined)), // multistream-safe
         Compression::Zst => Box::new(zstd::stream::read::Decoder::new(combined)?),
-        Compression::Zip => Box::new(combined), // unreachable in practice
+        Compression::Zip => return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected ZIP stream")),
         Compression::None => Box::new(combined),
     })
 }

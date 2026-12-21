@@ -21,25 +21,43 @@ function driveIcon(bus?: string) {
   return HardDrive;
 }
 
+function driveWarning(d: DriveInfo, minBytes: number): string | null {
+  if (!d.removable || d.system) return 'System disk — protected';
+  if (d.readOnly) return 'Read-only';
+  if (!Number.isFinite(d.sizeBytes) || d.sizeBytes <= 0) return 'Unknown capacity — reconnect the drive';
+  if (d.sizeBytes < minBytes) return `Too small — needs ≥ ${formatBytes(minBytes)}`;
+  return null;
+}
+
 export function StorageStep() {
   const { drive, source, chooseDrive } = useFlasher();
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const minBytes = useMemo(() => {
     if (source?.kind === 'catalog')
-      return source.image.minStorageBytes ?? source.image.extractSize;
-    if (source?.kind === 'local') return source.file.extractSize ?? source.file.size;
+      return Math.max(source.image.minStorageBytes ?? 0, Math.ceil((source.image.extractSize || 0) / 4096) * 4096);
+    if (source?.kind === 'local') return Math.ceil((source.file.extractSize ?? 0) / 4096) * 4096;
     return 0;
   }, [source]);
 
   async function refresh() {
     try {
       const list = await listDrives();
+      setScanError(null);
       setDrives(list);
-      // drop selection if the device went away
+      // A second device can reuse the path of a previously selected drive.
       const sel = useFlasher.getState().drive;
-      if (sel && !list.some((d) => d.id === sel.id)) chooseDrive(null);
+      if (sel && !list.some((d) =>
+        d.id === sel.id && d.device === sel.device && d.rawDevice === sel.rawDevice &&
+        d.busType === sel.busType && d.description === sel.description &&
+        d.sizeBytes === sel.sizeBytes && !driveWarning(d, minBytes)
+      )) chooseDrive(null);
+    } catch (e) {
+      setDrives([]);
+      chooseDrive(null);
+      setScanError(String(e));
     } finally {
       setLoading(false);
     }
@@ -58,8 +76,10 @@ export function StorageStep() {
         <span className="kicker">Step 2 — Storage device</span>
         <h1 className="stage__title">Choose where to write</h1>
         <p className="stage__lede">
-          Select the SD card or USB drive to flash. Internal and system disks are hidden for
-          safety. The card is detected automatically — insert it now if you haven’t.
+          {source?.kind === 'local'
+            ? (minBytes ? 'Choose a drive with at least ' + formatBytes(minBytes) + ' of storage.' : 'Flasher will check the expanded size before erasing the drive.')
+            : 'Insert a 16 GB or larger SD card or USB drive.'}{' '}
+          Internal and system disks are hidden for safety.
         </p>
       </div>
 
@@ -89,7 +109,8 @@ export function StorageStep() {
         </div>
       )}
 
-      {!loading && drives.length === 0 && (
+      {scanError && <div className="banner banner--warn" role="alert">Couldn't scan for drives. {scanError}</div>}
+      {!loading && !scanError && drives.length === 0 && (
         <div className="empty">
           <Search size={42} strokeWidth={1.2} />
           <div className="empty__title">No removable drives found</div>
@@ -101,14 +122,9 @@ export function StorageStep() {
         <div className="cardgrid">
           {drives.map((d) => {
             const Ico = driveIcon(d.busType);
-            const tooSmall = minBytes > 0 && d.sizeBytes > 0 && d.sizeBytes < minBytes;
-            const blocked = d.system || d.readOnly;
-            const disabled = blocked || tooSmall;
-            const selected = drive?.id === d.id;
-            let note: string | null = null;
-            if (d.system) note = 'System disk — protected';
-            else if (d.readOnly) note = 'Read-only';
-            else if (tooSmall) note = `Too small — needs ≥ ${formatBytes(minBytes)}`;
+            const note = driveWarning(d, minBytes);
+            const disabled = note !== null;
+            const selected = drive?.id === d.id && !disabled;
 
             return (
               <button
@@ -123,7 +139,7 @@ export function StorageStep() {
                   <Check size={20} />
                 </span>
                 <span className="selectcard__icon">
-                  {blocked ? <Lock size={20} /> : <Ico size={22} strokeWidth={1.6} />}
+                  {disabled ? <Lock size={20} /> : <Ico size={22} strokeWidth={1.6} />}
                 </span>
                 <span className="selectcard__body">
                   <span className="selectcard__title">{d.description || 'Storage device'}</span>

@@ -8,7 +8,7 @@
 
 use awflash_core::escalation::elevated_command;
 use awflash_core::flash;
-use awflash_core::model::{FlashPhase, FlashProgress, FlashRequest, ImageSource, LocalImage};
+use awflash_core::model::{FlashPhase, FlashProgress, FlashRequest, ImageSource, CatalogImage};
 use awflash_core::progress::{new_cancel, Cancel};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -31,19 +31,43 @@ fn helper_path() -> Result<PathBuf, String> {
     }
 }
 
-fn run_dir() -> PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(format!("awflash-{}", std::process::id()));
-    p
-}
-
-fn cache_dir() -> PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push("airwaves-flasher-cache");
-    p
+// A catalog URL is never a filesystem path. Cache only by validated digest.
+fn resolve_download(
+    app: &AppHandle, image: &CatalogImage, cache_seconds: u64, run: &Path,
+    last: &mut Option<FlashPhase>, cancel: &Cancel,
+) -> awflash_core::Result<String> {
+    let cache_key = image.download_sha256.as_deref().filter(|sha|
+        cache_seconds > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()));
+    let mut dest = run.join("download");
+    if let (Some(key), Ok(cache)) = (cache_key, app.path().app_cache_dir()) {
+        let dir = cache.join("images");
+        if fs::create_dir_all(&dir).is_ok() {
+            cleanup_cache(&dir, cache_seconds);
+            dest = dir.join(key.to_ascii_lowercase());
+            if is_fresh(&dest, cache_seconds) {
+                emit(app, last, FlashProgress::new(FlashPhase::Downloading, "Checking cached image…"));
+                if let Ok(file) = fs::File::open(&dest) {
+                    if flash::cached_image_matches(file, key, cancel)? {
+                        return Ok(dest.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    if awflash_core::progress::is_cancelled(cancel) { return Err(awflash_core::FlashError::Cancelled); }
+    let partial = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(run))?;
+    flash::download(
+        &image.url, &partial.path().to_string_lossy(), image.download_size,
+        image.download_sha256.as_deref(), &mut |p| emit(app, last, p), cancel,
+    )?;
+    partial.persist(&dest).map_err(|e| e.error)?;
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 pub fn start(app: AppHandle, state: &SharedState, req: FlashRequest) -> Result<(), String> {
+    if matches!(req.source, ImageSource::Downloaded { .. }) {
+        return Err("Select a catalog release or a local image.".into());
+    }
     let cancel = {
         let mut st = state.lock().map_err(|e| e.to_string())?;
         if st.active {
@@ -94,63 +118,33 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     emit(&app, &mut last, FlashProgress::new(FlashPhase::Preparing, "Preparing…"));
 
     // ---- 1. resolve a local image path (download remote sources here) -------
-    let mut delete_after: Option<PathBuf> = None;
-    let local_req = match &req.source {
-        ImageSource::Local { .. } => req.clone(),
-        ImageSource::Catalog { image } => {
-            let persistent = req.cache_seconds > 0;
-            let dir = if persistent { cache_dir() } else { run_dir() };
-            let _ = fs::create_dir_all(&dir);
-            if persistent {
-                cleanup_cache(&dir, req.cache_seconds);
-            }
-            let fname = url_filename(&image.url);
-            let dest = dir.join(&fname);
-            let dest_str = dest.to_string_lossy().to_string();
-
-            if persistent && is_fresh(&dest, req.cache_seconds) {
-                let mut p = FlashProgress::new(
-                    FlashPhase::Downloading,
-                    format!("Using cached download ({fname})"),
-                );
-                p.fraction = 1.0;
-                p.bytes_processed = image.download_size;
-                p.bytes_total = image.download_size;
-                emit(&app, &mut last, p);
-            } else {
-                let res = flash::download(
-                    &image.url,
-                    &dest_str,
-                    image.download_size,
-                    image.download_sha256.as_deref(),
-                    &mut |p| emit(&app, &mut last, p),
-                    &cancel,
-                );
-                if let Err(e) = res {
-                    let _ = fs::remove_file(&dest); // drop any partial file
-                    finish_error(&app, &mut last, e);
-                    cleanup(None);
-                    reset_state(&app);
-                    return;
-                }
-                if !persistent {
-                    delete_after = Some(dest.clone());
-                }
-            }
-
-            let file = LocalImage {
-                path: dest_str,
-                name: fname,
-                size: image.download_size,
-                compression: image.compression,
-                extract_size: Some(image.extract_size),
-            };
-            FlashRequest {
-                source: ImageSource::Local { file },
-                ..req.clone()
-            }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("awflash-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let private = match builder.tempdir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            finish_error_msg(&app, &mut last, &format!("Could not create a private workspace: {e}"));
+            reset_state(&app);
+            return;
         }
     };
+    let rdir = private.path();
+    let mut local_req = req;
+    if let ImageSource::Catalog { image } = &local_req.source {
+        match resolve_download(&app, image, local_req.cache_seconds, rdir, &mut last, &cancel) {
+            Ok(path) => local_req.source = ImageSource::Downloaded { path, image: image.clone() },
+            Err(e) => {
+                finish_error(&app, &mut last, e);
+                reset_state(&app);
+                return;
+            }
+        }
+    }
 
     // ---- 2a. macOS: write in-process via authopen (single prompt, no root) --
     #[cfg(target_os = "macos")]
@@ -166,7 +160,6 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
                 Err(e) => finish_error(&app, &mut last, e),
             }
         }
-        cleanup(delete_after);
         reset_state(&app);
         return;
     }
@@ -178,19 +171,22 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
         Ok(h) => h,
         Err(e) => {
             finish_error_msg(&app, &mut last, &e);
-            cleanup(delete_after);
             reset_state(&app);
             return;
         }
     };
 
-    let rdir = run_dir();
-    let _ = fs::create_dir_all(&rdir);
     let req_path = rdir.join("request.json");
     let progress_path = rdir.join("progress.ndjson");
     let cancel_path = rdir.join("cancel");
-    let _ = fs::write(&req_path, serde_json::to_vec(&local_req).unwrap_or_default());
-    let _ = fs::write(&progress_path, b"");
+    let request = serde_json::to_vec(&local_req).map_err(std::io::Error::other)
+        .and_then(|bytes| fs::write(&req_path, bytes))
+        .and_then(|_| fs::write(&progress_path, b""));
+    if let Err(e) = request {
+        finish_error_msg(&app, &mut last, &format!("Could not prepare the writer: {e}"));
+        reset_state(&app);
+        return;
+    }
 
     if let Some(st) = app.try_state::<SharedState>() {
         if let Ok(mut s) = st.lock() {
@@ -200,8 +196,6 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     // if the user already cancelled during download, don't launch the writer
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         emit(&app, &mut last, FlashProgress::new(FlashPhase::Cancelled, "Cancelled"));
-        cleanup(delete_after);
-        let _ = fs::remove_dir_all(&rdir);
         reset_state(&app);
         return;
     }
@@ -221,8 +215,6 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
         Ok(c) => c,
         Err(e) => {
             finish_error_msg(&app, &mut last, &format!("failed to launch writer: {e}"));
-            cleanup(delete_after);
-            let _ = fs::remove_dir_all(&rdir);
             reset_state(&app);
             return;
         }
@@ -234,39 +226,31 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     loop {
         drain(&progress_str, &mut emitted, &app, &mut last, &mut saw_terminal);
         match child.try_wait() {
-            Ok(Some(status)) => {
+            Ok(Some(_)) => {
                 drain(&progress_str, &mut emitted, &app, &mut last, &mut saw_terminal);
                 if !saw_terminal {
-                    let (phase, msg) = if status.success() {
-                        (FlashPhase::Done, "Flash finished.".to_string())
-                    } else {
-                        (
-                            FlashPhase::Error,
-                            "The writer exited unexpectedly (the elevation prompt may have been cancelled)."
-                                .to_string(),
-                        )
-                    };
-                    let mut p = FlashProgress::new(phase, msg);
-                    if status.success() {
-                        p.fraction = 1.0;
-                    }
-                    emit(&app, &mut last, p);
+                    finish_error_msg(&app, &mut last, "The writer closed without confirming completion. Check authorization and retry.");
                 }
                 break;
             }
             Ok(None) => {}
-            Err(_) => break,
+            Err(e) => {
+                finish_error_msg(&app, &mut last, &format!("Could not monitor writer: {e}"));
+                break;
+            }
         }
         thread::sleep(Duration::from_millis(120));
     }
 
-    cleanup(delete_after);
-    let _ = fs::remove_dir_all(&rdir);
     reset_state(&app);
     } // end cfg(not macos)
 }
 
 fn finish_error(app: &AppHandle, last: &mut Option<FlashPhase>, e: awflash_core::FlashError) {
+    if matches!(e, awflash_core::FlashError::Cancelled) {
+        emit(app, last, FlashProgress::new(FlashPhase::Cancelled, "Cancelled"));
+        return;
+    }
     let mut p = FlashProgress::new(FlashPhase::Error, format!("[{}] {}", e.kind(), e));
     p.fraction = 0.0;
     emit(app, last, p);
@@ -274,12 +258,6 @@ fn finish_error(app: &AppHandle, last: &mut Option<FlashPhase>, e: awflash_core:
 
 fn finish_error_msg(app: &AppHandle, last: &mut Option<FlashPhase>, msg: &str) {
     emit(app, last, FlashProgress::new(FlashPhase::Error, msg.to_string()));
-}
-
-fn cleanup(delete_after: Option<PathBuf>) {
-    if let Some(p) = delete_after {
-        let _ = fs::remove_file(p);
-    }
 }
 
 fn drain(
@@ -314,16 +292,6 @@ fn drain(
         }
     }
     *emitted = complete;
-}
-
-fn url_filename(url: &str) -> String {
-    let no_query = url.split(['?', '#']).next().unwrap_or(url);
-    let name = no_query.rsplit('/').next().unwrap_or("");
-    if name.is_empty() {
-        "airwaves-os.img".to_string()
-    } else {
-        name.to_string()
-    }
 }
 
 fn is_fresh(path: &Path, max_age_secs: u64) -> bool {

@@ -10,6 +10,8 @@ import {
   type LocalImage,
   DEFAULT_CATALOG_URL,
   defaultCustomization,
+  isCustom,
+  validSource,
 } from './types';
 import * as api from './lib/api';
 import { isSupportedImage } from './lib/format';
@@ -145,15 +147,33 @@ export const useFlasher = create<FlasherState>((set, get) => ({
 
   chooseImage: (image) => {
     // default the OTA update channel to match the image's channel
-    set((st) => ({
-      source: { kind: 'catalog', image },
-      customization: { ...st.customization, channel: st.customization.channel || image.channel },
-    }));
+    set((st) => {
+      const previous = st.source?.kind === 'catalog' ? st.source.image : null;
+      // Keep the drive on a metadata-only refresh. Reconfirm it for new media.
+      const sameImage = previous && previous.id === image.id &&
+        previous.device === image.device && previous.channel === image.channel &&
+        previous.osVersion === image.osVersion && previous.url === image.url &&
+        previous.compression === image.compression && previous.downloadSha256 === image.downloadSha256 &&
+        previous.sha256 === image.sha256 && previous.minStorageBytes === image.minStorageBytes &&
+        previous.extractSize === image.extractSize;
+      return {
+        source: { kind: 'catalog', image },
+        drive: sameImage ? st.drive : null,
+        customization: {
+          ...st.customization,
+          channel: previous?.channel === image.channel
+            ? st.customization.channel || image.channel
+            : image.channel,
+        },
+      };
+    });
   },
 
-  chooseLocal: (file) => set({ source: { kind: 'local', file } }),
+  chooseLocal: (file) => set({
+    source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
+  }),
 
-  clearSource: () => set({ source: null }),
+  clearSource: () => set({ source: null, drive: null, customization: defaultCustomization() }),
 
   chooseDrive: (d) => set({ drive: d }),
 
@@ -170,7 +190,8 @@ export const useFlasher = create<FlasherState>((set, get) => ({
 
   beginFlash: async () => {
     const { source, drive, customization, settings } = get();
-    if (!source || !drive) return;
+    if (!source || !validSource(source) || !drive || !drive.removable || drive.system ||
+        drive.readOnly || !(drive.sizeBytes > 0) || get().step !== 'customize') return;
     set({ step: 'flash', flashError: null, flashWarning: null, logs: [], progress: { phase: 'preparing', fraction: 0, bytesProcessed: 0, bytesTotal: 0, speedBps: 0, etaSecs: 0, message: 'Preparing…' } });
 
     unsubProgress?.();
@@ -181,6 +202,9 @@ export const useFlasher = create<FlasherState>((set, get) => ({
         set((st) => ({ flashWarning: p.warning!, logs: [...st.logs.slice(-400), `Warning: ${p.warning}`] }));
       }
       if (p.phase === 'done') set({ step: 'done' });
+      if (p.phase === 'cancelled') {
+        set({ flashError: 'The operation was cancelled. If writing had started, flash the drive again before using it.', step: 'done' });
+      }
       if (p.phase === 'error') set({ flashError: p.message, step: 'done' });
     });
     unsubLog = api.onLog((line) =>
@@ -191,7 +215,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
       await api.startFlash({
         source,
         device: drive,
-        customization,
+        customization: isCustom(source) || !customization.enabled ? defaultCustomization() : customization,
         verify: settings.verifyAfterWrite,
         eject: settings.ejectWhenDone,
         cacheSeconds: Math.max(0, Math.round((settings.cacheHours || 0) * 3600)),
