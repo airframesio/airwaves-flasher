@@ -36,5 +36,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: cargo test --locked -p awflash-core
       - run: cargo check --workspace --locked
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: cargo test --locked -p awflash-core
+      - name: Build and smoke-test the app bundle without publishing it
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          set -euo pipefail
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo build --release --locked -p awflash-helper
+          mkdir -p src-tauri/binaries
+          cp target/release/awflash-helper "src-tauri/binaries/awflash-helper-$target"
+          pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json
+          app="target/release/bundle/macos/Airwaves OS Flasher.app/Contents/MacOS"
+          main="$(plutil -extract CFBundleExecutable raw -o - "$app/../Info.plist")"
+          test -x "$app/$main"
+          test -x "$app/awflash-helper"
+          work="$(mktemp -d)"
+          cd "$work"
+          printf '%4096s' 'custom file test' > input.img
+          cat > request.json <<'JSON'
+          {"source":{"kind":"local","file":{"path":"input.img","name":"input.img","size":4096,"compression":"none"}},"device":{"id":"fixture","device":"result.img","description":"test","sizeBytes":8192,"removable":false,"system":false},"customization":{"enabled":true,"wifi":{"ssid":"ignored"}},"verify":true,"eject":false}
+          JSON
+          "$GITHUB_WORKSPACE/$app/awflash-helper" --dry-run --request request.json --progress-file result.ndjson
+          cmp input.img result.img
+          grep -q '"phase":"verifying"' result.ndjson
+          grep -q '"phase":"done"' result.ndjson
+          if grep -q '"phase":"configuring"' result.ndjson; then exit 1; fi

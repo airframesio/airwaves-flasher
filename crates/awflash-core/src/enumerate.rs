@@ -145,7 +145,7 @@ mod linux {
             let mut is_system = false;
             collect_mounts(&dev, &mut mounts, &mut is_system);
             let device = format!("/dev/{}", dev.name);
-            let removable = dev.rm.unwrap_or(false) || dev.tran.as_deref() == Some("usb") || (dev.hotplug.unwrap_or(false) && dev.tran.as_deref() == Some("mmc"));
+            let removable = is_removable(&dev);
             let desc = format!(
                 "{} {}",
                 dev.vendor.clone().unwrap_or_default().trim(),
@@ -167,6 +167,38 @@ mod linux {
             });
         }
         Ok(drives)
+    }
+
+    fn is_removable(dev: &Dev) -> bool {
+        if dev.rm.unwrap_or(false) || dev.tran.as_deref() == Some("usb") {
+            return true;
+        }
+        // Some internal SD readers report RM=0, HOTPLUG=1 and no transport.
+        // Do not turn every hotplug SATA/NVMe disk into a flash target.
+        let mmc_slot = dev.name.strip_prefix("mmcblk")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        dev.hotplug.unwrap_or(false) && mmc_slot
+            && matches!(dev.tran.as_deref(), None | Some("") | Some("mmc"))
+    }
+
+    #[test]
+    fn builtin_card_reader_without_transport_and_hotplug_internal_disks() {
+        let mut disk: Dev = serde_json::from_str(
+            r#"{"name":"mmcblk0","type":"disk","rm":false,"hotplug":true}"#
+        ).unwrap();
+        assert!(is_removable(&disk));
+        disk.hotplug = Some(false);
+        assert!(!is_removable(&disk));
+        disk.hotplug = Some(true);
+        disk.name = "nvme0n1".into();
+        assert!(!is_removable(&disk));
+        disk.name = "sda".into();
+        disk.tran = Some("usb".into());
+        assert!(is_removable(&disk));
+        disk.mountpoint = Some("/".into());
+        let mut system = false;
+        collect_mounts(&disk, &mut vec![], &mut system);
+        assert!(system);
     }
 
     fn collect_mounts(dev: &Dev, out: &mut Vec<String>, system: &mut bool) {

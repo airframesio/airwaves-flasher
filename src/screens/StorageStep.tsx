@@ -37,7 +37,7 @@ export function StorageStep() {
 
   const minBytes = useMemo(() => {
     if (source?.kind === 'catalog')
-      return Math.max(source.image.minStorageBytes ?? 0, source.image.extractSize || 0);
+      return Math.max(source.image.minStorageBytes ?? 0, Math.ceil((source.image.extractSize || 0) / 4096) * 4096);
     if (source?.kind === 'local') return Math.ceil((source.file.extractSize ?? 0) / 4096) * 4096;
     return 0;
   }, [source]);

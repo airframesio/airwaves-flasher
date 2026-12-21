@@ -50,6 +50,7 @@ fn run(req: &FlashRequest, emit: &mut Emit, cancel: &Cancel, dry: bool) -> Resul
         let session = device::DeviceSession::acquire(&req.device)?;
         check_cancel(cancel)?;
         device::assert_safe_target(&req.device)?;
+        #[cfg(not(target_os = "macos"))]
         device::unmount(&req.device)?;
         Some(session)
     };
@@ -80,6 +81,7 @@ fn run(req: &FlashRequest, emit: &mut Emit, cancel: &Cancel, dry: bool) -> Resul
             Some(session) => {
                 drop(output);
                 device::assert_safe_target(&req.device)?;
+                #[cfg(not(target_os = "macos"))]
                 device::unmount(&req.device)?;
                 session.open()?
             }

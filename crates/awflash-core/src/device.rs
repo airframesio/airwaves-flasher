@@ -125,11 +125,13 @@ impl DeviceSession {
             // macOS auto-mounts freshly-written volumes; unmount before each try
             // so we can claim the whole raw disk.
             assert_safe_target(&self.selected)?;
+            // Retry a transient busy volume in the same bounded loop as a
+            // busy open. Never forcibly unmount a user's active filesystem.
             #[cfg(target_os = "macos")]
-            if attempt > 0 {
-                unmount(&self.selected)?;
-            }
-            match self.open_once() {
+            let attempt_result = unmount(&self.selected).and_then(|_| self.open_once());
+            #[cfg(not(target_os = "macos"))]
+            let attempt_result = self.open_once();
+            match attempt_result {
                 Ok(f) => return Ok(f),
                 Err(e) => {
                     last = e;
