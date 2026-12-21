@@ -129,7 +129,8 @@ read back from the device against the stream it wrote when verification is enabl
 generated from the Armbian board configs:
 
 ```bash
-node scripts/gen-catalog.mjs            # → src/data/armbianBoards.ts + docs/catalog.example.json
+node scripts/gen-catalog.mjs            # Refresh board metadata from armbian-build
+node scripts/gen-catalog.mjs --images-only ../airwaves-os/flasher/catalog.json
 ```
 
 This data is for the browser mock and board directory. Version

@@ -5,13 +5,13 @@
  * Tauri commands are used instead (see api.ts).
  */
 import type { Catalog, DriveInfo, FlashProgress, FlashRequest, LocalImage } from '../types';
-import { armbianDevices, airwavesImages } from '../data/armbianBoards';
+import { armbianDevices, airwavesImages, sampleUpdated } from '../data/armbianBoards';
 
 export const mockCatalog: Catalog = {
   schema: 1,
   name: 'Airwaves OS',
-  updated: '2026-06-17T00:00:00Z',
-  source: 'remote',
+  updated: sampleUpdated,
+  source: 'bundled',
   channels: ['stable', 'beta', 'dev'],
   devices: armbianDevices,
   images: airwavesImages,
@@ -65,7 +65,7 @@ export function runMockFlash(
   let cancelled = false;
   const total =
     req.source.kind === 'catalog'
-      ? req.source.image.extractSize
+      ? req.source.image.extractSize || req.source.image.downloadSize
       : req.source.file.extractSize ?? req.source.file.size;
 
   const phases: Array<{ phase: FlashProgress['phase']; secs: number; msg: string }> = [

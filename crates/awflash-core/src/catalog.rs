@@ -74,13 +74,7 @@ pub async fn fetch_catalog(url: &str) -> Result<Catalog> {
 
 fn merge_published(cat: &mut Catalog, github: Catalog) {
     for device in github.devices {
-        if let Some(existing) = cat.devices.iter_mut().find(|d| d.id == device.id) {
-            // The June catalog predates Pi 5 support in the shared Rpi4b image.
-            if device.id == "rpi4b" {
-                existing.name = device.name;
-                existing.description = device.description;
-            }
-        } else {
+        if !cat.devices.iter().any(|d| d.id == device.id) {
             cat.devices.push(device);
         }
     }
@@ -308,12 +302,12 @@ fn mark_latest(images: &mut [CatalogImage]) {
 
 fn make_device(slug: &str) -> CatalogDevice {
     let (name, icon, arch, vendor, desc) = match slug {
-        "rpi4b" | "raspberrypi-3-4-5" => (
-            "Raspberry Pi 3 / 4 / 5",
+        "rpi4b" | "raspberrypi-3-4" => (
+            "Raspberry Pi 3 / 4",
             "rpi",
             "arm64",
             "Raspberry Pi",
-            "Shared 64-bit Raspberry Pi image (Rpi4b).",
+            "64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.",
         ),
         "uefi-x86" => (
             "PC / Mini-PC (x86 UEFI)",
@@ -391,6 +385,7 @@ mod tests {
         assert_eq!(cat.images.len(), 3);
         assert_eq!(cat.images[0].id, "uefi-x86-stable-1.0.77");
         assert_eq!(cat.images[1].id, "rpi4b-stable-1.0.77");
+        assert_eq!(cat.devices[1].name, "Raspberry Pi 3 / 4");
         assert_eq!(cat.images[2].id, "rock-5b-plus-dev-1.0.38");
         assert_eq!(cat.images[0].download_sha256, Some("ab".repeat(32)));
         assert!(cat.images[0].sha256.is_none());
