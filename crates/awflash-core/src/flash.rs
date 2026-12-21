@@ -228,10 +228,37 @@ pub fn cached_image_matches(
     Ok(expected_sha.eq_ignore_ascii_case(&to_hex(&hasher.finalize())))
 }
 
+// A matching digest is stronger evidence than a catalog size estimate. Without
+// one, require a known catalog size and enforce it even for chunked responses.
+fn check_transfer_size(
+    got: u64,
+    response_size: Option<u64>,
+    catalog_size: u64,
+    has_digest: bool,
+) -> Result<()> {
+    if got == 0 || response_size.is_some_and(|size| size != got)
+        || (!has_digest && got != catalog_size)
+    {
+        return Err(FlashError::Download("unexpected image download size".into()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod cache_tests {
     use super::*;
     use crate::progress::new_cancel;
+
+    #[test]
+    fn require_complete_transfers_before_opening_a_drive() {
+        assert!(check_transfer_size(0, None, 0, true).is_err());
+        assert!(check_transfer_size(80, None, 100, false).is_err());
+        assert!(check_transfer_size(80, Some(80), 100, false).is_err());
+        assert!(check_transfer_size(100, None, 100, false).is_ok());
+        assert!(check_transfer_size(100, Some(100), 0, false).is_err());
+        assert!(check_transfer_size(100, Some(110), 100, true).is_err());
+        assert!(check_transfer_size(100, Some(100), 90, true).is_ok());
+    }
 
     #[test]
     fn cached_bytes_must_match_the_download_digest() {
@@ -267,8 +294,11 @@ pub fn download(
     if !resp.status().is_success() {
         return Err(FlashError::Download(format!("HTTP {}", resp.status())));
     }
-    // Catalog sizes can be estimates. Only the response length and the
-    // compressed digest are authoritative for this transfer.
+    if expected_sha.is_none() && expected_total == 0 {
+        return Err(FlashError::Download(
+            "catalog image has no checksum or download size".into(),
+        ));
+    }
     let response_size = resp.content_length();
     let total = response_size.unwrap_or(expected_total);
     let mut file = File::create(dest).map_err(|e| FlashError::Download(e.to_string()))?;
@@ -297,9 +327,7 @@ pub fn download(
         }
     }
     file.sync_all()?;
-    if got == 0 || response_size.is_some_and(|size| size != got) {
-        return Err(FlashError::Download("unexpected image download size".into()));
-    }
+    check_transfer_size(got, response_size, expected_total, expected_sha.is_some())?;
 
     if let Some(want) = expected_sha {
         let have = to_hex(&hasher.finalize());

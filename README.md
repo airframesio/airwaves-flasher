@@ -121,7 +121,9 @@ The desktop app supplements this list with uploaded board images such as
 LiveUSB, update archives, drafts and assets without a valid SHA-256 digest.
 The most recent flashable image can trail the latest dashboard update.
 
-`downloadSha256` checks compressed downloads, including cache hits.
+`downloadSha256` checks compressed downloads, including cache hits. Custom
+images without a digest require an exact positive `downloadSize` and bypass
+the cache. Drives with unknown capacity cannot be selected.
 `sha256` refers to the uncompressed image. The writer verifies the bytes
 read back from the device against the stream it wrote when verification is enabled.
 

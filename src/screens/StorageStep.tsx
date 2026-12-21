@@ -21,6 +21,14 @@ function driveIcon(bus?: string) {
   return HardDrive;
 }
 
+function driveWarning(d: DriveInfo, minBytes: number): string | null {
+  if (d.system) return 'System disk — protected';
+  if (d.readOnly) return 'Read-only';
+  if (!Number.isFinite(d.sizeBytes) || d.sizeBytes <= 0) return 'Unknown capacity — reconnect the drive';
+  if (d.sizeBytes < minBytes) return `Too small — needs ≥ ${formatBytes(minBytes)}`;
+  return null;
+}
+
 export function StorageStep() {
   const { drive, source, chooseDrive } = useFlasher();
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -41,7 +49,7 @@ export function StorageStep() {
       const sel = useFlasher.getState().drive;
       if (sel && !list.some((d) =>
         d.id === sel.id && d.device === sel.device && d.description === sel.description &&
-        d.sizeBytes === sel.sizeBytes && d.sizeBytes >= minBytes && !d.system && !d.readOnly
+        d.sizeBytes === sel.sizeBytes && !driveWarning(d, minBytes)
       )) chooseDrive(null);
     } finally {
       setLoading(false);
@@ -104,14 +112,9 @@ export function StorageStep() {
         <div className="cardgrid">
           {drives.map((d) => {
             const Ico = driveIcon(d.busType);
-            const tooSmall = minBytes > 0 && d.sizeBytes > 0 && d.sizeBytes < minBytes;
-            const blocked = d.system || d.readOnly;
-            const disabled = blocked || tooSmall;
-            const selected = drive?.id === d.id;
-            let note: string | null = null;
-            if (d.system) note = 'System disk — protected';
-            else if (d.readOnly) note = 'Read-only';
-            else if (tooSmall) note = `Too small — needs ≥ ${formatBytes(minBytes)}`;
+            const note = driveWarning(d, minBytes);
+            const disabled = note !== null;
+            const selected = drive?.id === d.id && !disabled;
 
             return (
               <button
@@ -126,7 +129,7 @@ export function StorageStep() {
                   <Check size={20} />
                 </span>
                 <span className="selectcard__icon">
-                  {blocked ? <Lock size={20} /> : <Ico size={22} strokeWidth={1.6} />}
+                  {disabled ? <Lock size={20} /> : <Ico size={22} strokeWidth={1.6} />}
                 </span>
                 <span className="selectcard__body">
                   <span className="selectcard__title">{d.description || 'Storage device'}</span>
