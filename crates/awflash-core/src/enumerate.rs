@@ -6,6 +6,22 @@
 use crate::error::{FlashError, Result};
 use crate::model::DriveInfo;
 
+// Keep the device path for display and mix OS identity into the internal
+// selection key where available. Never log hardware serials or show them as paths.
+fn selection_id(path: &str, identity: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    match identity.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("{path}#{:x}", Sha256::digest(id.as_bytes())),
+        None => path.to_owned(),
+    }
+}
+
+#[test]
+fn different_serials_on_a_reused_path_invalidate_a_selection() {
+    assert_ne!(selection_id("slot", Some("a")), selection_id("slot", Some("b")));
+    assert_eq!(selection_id("slot", None), selection_id("slot", Some("  ")));
+}
+
 pub fn list_drives() -> Result<Vec<DriveInfo>> {
     #[cfg(target_os = "macos")]
     {
@@ -79,7 +95,7 @@ mod macos {
         let mount = gets("MountPoint").filter(|s| !s.is_empty());
 
         Some(DriveInfo {
-            id: device.clone(),
+            id: selection_id(&device, gets("SerialNumber").or_else(|| gets("DeviceTreePath")).as_deref()),
             device,
             raw_device: Some(raw),
             description: if vendor.is_empty() { id.to_string() } else { vendor },
@@ -123,6 +139,8 @@ mod linux {
         #[serde(default)]
         vendor: Option<String>,
         #[serde(default)]
+        serial: Option<String>,
+        #[serde(default)]
         mountpoint: Option<String>,
         #[serde(default)]
         children: Vec<Dev>,
@@ -130,7 +148,7 @@ mod linux {
 
     pub fn list() -> Result<Vec<DriveInfo>> {
         let out = Command::new("lsblk")
-            .args(["--json", "-b", "-o", "NAME,SIZE,TYPE,RM,RO,HOTPLUG,TRAN,MODEL,VENDOR,MOUNTPOINT"])
+            .args(["--json", "-b", "-o", "NAME,SIZE,TYPE,RM,RO,HOTPLUG,TRAN,MODEL,VENDOR,SERIAL,MOUNTPOINT"])
             .output()
             .map_err(|e| FlashError::Other(format!("lsblk: {e}")))?;
         let root: LsblkRoot = serde_json::from_slice(&out.stdout)
@@ -154,7 +172,7 @@ mod linux {
             .trim()
             .to_string();
             drives.push(DriveInfo {
-                id: device.clone(),
+                id: selection_id(&device, dev.serial.as_deref()),
                 device: device.clone(),
                 raw_device: None,
                 description: if desc.is_empty() { dev.name.clone() } else { desc },
@@ -227,6 +245,7 @@ mod windows {
     struct Disk {
         number: u32,
         friendly_name: Option<String>,
+        serial_number: Option<String>,
         size: u64,
         bus: String,
         is_system: bool,
@@ -239,7 +258,7 @@ mod windows {
         let out = Command::new("powershell")
             .args([
                 "-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(Get-Disk | Select-Object Number,FriendlyName,Size,IsSystem,IsBoot,IsReadOnly,IsOffline,@{Name='Bus';Expression={$_.BusType.ToString()}})",
+                "$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(Get-Disk | Select-Object Number,FriendlyName,SerialNumber,Size,IsSystem,IsBoot,IsReadOnly,IsOffline,@{Name='Bus';Expression={$_.BusType.ToString()}})",
             ])
             .output()
             .map_err(|e| FlashError::Other(format!("Get-Disk: {e}")))?;
@@ -252,7 +271,7 @@ mod windows {
             let device = format!(r"\\.\PhysicalDrive{}", d.number);
             let removable = matches!(d.bus.to_ascii_uppercase().as_str(), "USB" | "SD");
             DriveInfo {
-                id: device.clone(), device: device.clone(), raw_device: None,
+                id: selection_id(&device, d.serial_number.as_deref()), device: device.clone(), raw_device: None,
                 description: d.friendly_name.unwrap_or(device), size_bytes: d.size,
                 removable, system: d.is_system || d.is_boot || !removable,
                 bus_type: Some(d.bus), mountpoints: vec![],

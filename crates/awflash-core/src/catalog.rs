@@ -112,12 +112,18 @@ async fn fetch_catalog_json(url: &str) -> Result<Catalog> {
     if !resp.status().is_success() {
         return Err(FlashError::Download(format!("HTTP {}", resp.status())));
     }
-    let mut cat: Catalog = resp
+    let cat: Catalog = resp
         .json()
         .await
         .map_err(|e| FlashError::Download(format!("invalid catalog JSON: {e}")))?;
+    validate_inventory(cat, url)
+}
+
+fn validate_inventory(mut cat: Catalog, url: &str) -> Result<Catalog> {
     prune(&mut cat);
-    if cat.schema != 1 || cat.images.is_empty() {
+    // A reachable custom feed can deliberately offer zero compatible images.
+    // Do not silently replace that inventory with another publisher's releases.
+    if cat.schema != 1 || (url == DEFAULT_CATALOG && cat.images.is_empty()) {
         return Err(FlashError::Download("no supported catalog images".into()));
     }
     cat.source.get_or_insert_with(|| "remote".into());
@@ -458,6 +464,18 @@ mod tests {
         curated.images[0].url.push_str("?different-build");
         merge_published(&mut curated, github);
         assert!(curated.images[0].download_sha256.is_none());
+    }
+
+    #[test]
+    fn authoritative_empty_custom_inventory_survives_filtering() {
+        let mut feed = from_releases(vec![release(
+            "v1.0.77",
+            "Airwaves_OS_1.0.77_Rpi4b_noble.img.xz",
+        )]).unwrap();
+        feed.images[0].os_version = "1.0.1".into();
+        let custom = validate_inventory(feed.clone(), "https://example.invalid/catalog.json").unwrap();
+        assert!(custom.images.is_empty() && custom.devices.is_empty());
+        assert!(validate_inventory(feed, DEFAULT_CATALOG).is_err());
     }
 
     #[test]
