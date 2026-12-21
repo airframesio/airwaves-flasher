@@ -62,15 +62,22 @@ fn catalog_url(input: &str) -> &str {
 /// Custom catalogs remain authoritative. Only enrich the default catalog.
 pub async fn fetch_catalog(url: &str) -> Result<Catalog> {
     let url = catalog_url(url);
-    let remote = fetch_catalog_json(url).await;
+    let mut remote = fetch_catalog_json(url).await;
     if url != DEFAULT_CATALOG && remote.is_ok() {
         return remote;
     }
-    match (remote, fetch_from_github().await) {
+    let github = fetch_from_github().await.and_then(|releases| {
+        if let Ok(cat) = &mut remote {
+            exclude_incomplete(cat, &releases);
+        }
+        from_releases(releases)
+    });
+    match (remote, github) {
         (Ok(mut cat), Ok(github)) => {
             merge_published(&mut cat, github);
             Ok(cat)
         }
+        (Ok(cat), Err(err)) if cat.images.is_empty() => Err(err),
         (Ok(mut cat), Err(_)) => {
             cat.source = Some("catalog-only".into());
             Ok(cat)
@@ -160,7 +167,34 @@ struct GhAsset {
     digest: Option<String>,
 }
 
-async fn fetch_from_github() -> Result<Catalog> {
+fn has_signing_assets(rel: &GhRelease) -> bool {
+    ["SHA256SUMS", "SHA256SUMS.minisig"].iter().all(|required| {
+        rel.assets
+            .iter()
+            .any(|a| a.name == *required && a.state == "uploaded" && a.size > 0)
+    })
+}
+
+// The API lists only recent tags. Absence from this page says nothing about
+// older catalog entries. An observed tag missing its signing assets does.
+fn exclude_incomplete(cat: &mut Catalog, releases: &[GhRelease]) {
+    let incomplete: std::collections::HashSet<&str> = releases
+        .iter()
+        .filter(|rel| !has_signing_assets(rel))
+        .map(|rel| rel.tag_name.as_str())
+        .collect();
+    cat.images.retain(|image| {
+        !image
+            .url
+            .strip_prefix(crate::manifest::PREFIX)
+            .and_then(|url| url.split_once('/'))
+            .is_some_and(|(tag, _)| incomplete.contains(tag))
+    });
+    prune(cat);
+    mark_latest(&mut cat.images);
+}
+
+async fn fetch_from_github() -> Result<Vec<GhRelease>> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=50");
     let resp = client()
         .get(&url)
@@ -178,7 +212,7 @@ async fn fetch_from_github() -> Result<Catalog> {
         .await
         .map_err(|e| FlashError::Download(format!("invalid GitHub JSON: {e}")))?;
 
-    from_releases(releases)
+    Ok(releases)
 }
 
 fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
@@ -202,11 +236,7 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
 
         // Releases may be visible before their signing step has finished.
         // Never offer an image we already know cannot be authenticated.
-        if !["SHA256SUMS", "SHA256SUMS.minisig"].iter().all(|required| {
-            rel.assets
-                .iter()
-                .any(|a| a.name == *required && a.state == "uploaded" && a.size > 0)
-        }) {
+        if !has_signing_assets(&rel) {
             continue;
         }
 
@@ -457,6 +487,24 @@ mod tests {
         let cat = from_releases(vec![next, signed]).unwrap();
         assert_eq!(cat.images.len(), 1);
         assert_eq!(cat.images[0].os_version, "1.0.79");
+    }
+
+    #[test]
+    fn drop_only_observed_incomplete_tags_from_json_feed() {
+        let recent = || release("v1.0.80", "Airwaves_OS_1.0.80_Rpi4b_noble.img.xz");
+        let mut json = from_releases(vec![
+            recent(),
+            release("v1.0.79", "Airwaves_OS_1.0.79_Rpi4b_noble.img.xz"),
+        ])
+        .unwrap();
+        exclude_incomplete(&mut json, &[]);
+        assert_eq!(json.images.len(), 2);
+        let mut unsigned = recent();
+        unsigned.assets.pop();
+        exclude_incomplete(&mut json, &[unsigned]);
+        assert_eq!(json.images.len(), 1);
+        assert_eq!(json.images[0].os_version, "1.0.79");
+        assert_eq!(json.images[0].latest, Some(true));
     }
 
     #[test]

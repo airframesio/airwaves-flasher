@@ -47,6 +47,8 @@ fn authenticated_resume_restart_and_rejection() {
             let mut out = Vec::new();
             f.read_to_end(&mut out).unwrap();
             assert_eq!(out, b"abcdef");
+        } else {
+            assert_eq!(f.metadata().unwrap().len(), 0, "retry must start fresh");
         }
     }
 }

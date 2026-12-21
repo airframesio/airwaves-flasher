@@ -160,10 +160,12 @@ pub async fn install_update(
         s.active = true;
     }
     let result = async {
-        let item = signed_update(&app)
+        let mut item = signed_update(&app)
             .await?
             .filter(|i| i.version == version)
             .ok_or("Update changed. Check again.")?;
+        // UpdaterBuilder's timeout covers the metadata request only.
+        item.timeout = Some(Duration::from_secs(300));
         item.download_and_install(|_, _| {}, || {})
             .await
             .map_err(|e| e.to_string())

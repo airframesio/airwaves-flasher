@@ -76,6 +76,18 @@ pub fn verify(image: &CatalogImage, proof: Option<&SignedManifest>) -> Result<()
     Ok(())
 }
 
+/// A cached image may be retried offline. The caller enforces cache age.
+/// Cached proof is untrusted and must still authenticate this exact asset.
+pub fn read_cached(image: &CatalogImage, path: &std::path::Path) -> Option<SignedManifest> {
+    if !image.url.starts_with(PREFIX) || !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let proof: SignedManifest = serde_json::from_reader(file.take(2 * 1024 * 1024)).ok()?;
+    verify(image, Some(&proof)).ok()?;
+    Some(proof)
+}
+
 pub fn fetch(image: &CatalogImage) -> Result<Option<SignedManifest>> {
     if !image.url.starts_with(PREFIX) {
         return Ok(None);
@@ -121,12 +133,18 @@ mod tests {
         })).unwrap();
         verify(&image, Some(&proof)).unwrap();
         assert!(verify(&image, None).is_err());
+        let cache = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(cache.path(), serde_json::to_vec(&proof).unwrap()).unwrap();
+        assert!(read_cached(&image, cache.path()).is_some());
         image.device = "uefi-x86".into();
+        assert!(read_cached(&image, cache.path()).is_none());
         assert!(verify(&image, Some(&proof)).is_err());
         image.device = "rpi4b".into();
         image.download_sha256 = Some("0".repeat(64));
         assert!(verify(&image, Some(&proof)).is_err());
         proof.sums.replace_range(..64, &"0".repeat(64));
+        std::fs::write(cache.path(), serde_json::to_vec(&proof).unwrap()).unwrap();
+        assert!(read_cached(&image, cache.path()).is_none());
         assert!(verify(&image, Some(&proof)).is_err());
     }
 }

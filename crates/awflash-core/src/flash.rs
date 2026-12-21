@@ -299,6 +299,8 @@ pub fn download_into(
                 .and_then(|h| h.to_str().ok())
                 != Some(range.as_str())
             {
+                // Do not preserve an unusable prefix for the next attempt.
+                file.set_len(0)?;
                 return Err(FlashError::Download("Invalid resume range".into()));
             }
         }
