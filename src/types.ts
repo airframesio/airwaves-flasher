@@ -194,6 +194,7 @@ export interface FlashRequest {
 }
 
 export interface AppSettings {
+  checkUpdates: boolean;
   catalogUrl: string;
   theme: 'dark' | 'light';
   verifyAfterWrite: boolean;

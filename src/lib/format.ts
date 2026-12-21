@@ -128,6 +128,7 @@ export function isValidHostname(name: string): boolean {
 }
 
 export function isValidSshKey(key: string): boolean {
+  if (/[\r\n]|PRIVATE KEY/.test(key)) return false;
   return /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-ssh-\S+|sk-ecdsa-\S+)\s+\S+/.test(
     key.trim(),
   );

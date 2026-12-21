@@ -55,12 +55,35 @@ fn resolve_download(
         }
     }
     if awflash_core::progress::is_cancelled(cancel) { return Err(awflash_core::FlashError::Cancelled); }
-    let partial = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(run))?;
-    flash::download(
-        &image.url, &partial.path().to_string_lossy(), image.download_size,
+    let mut partial = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(run))?;
+    let resume = dest.with_extension("part");
+    let cacheable = cache_key.is_some() && dest.parent() != Some(run) && image.download_size > 0;
+    if cacheable && is_fresh(&resume, cache_seconds) {
+        if let Ok(meta) = fs::symlink_metadata(&resume) {
+            if meta.is_file() && meta.len() < image.download_size {
+                // Never open an existing cache entry for writing.
+                let mut prefix = fs::File::open(&resume)?.take(meta.len());
+                std::io::copy(&mut prefix, partial.as_file_mut())?;
+            }
+        }
+    }
+    let result = flash::download_into(
+        &image.url, partial.as_file_mut(), image.download_size,
         image.download_sha256.as_deref(), &mut |p| emit(app, last, p), cancel,
-    )?;
+    );
+    if let Err(error) = result {
+        if cacheable {
+            let len = partial.as_file().metadata()?.len();
+            if len > 0 && len < image.download_size {
+                let _ = partial.persist(&resume);
+            } else {
+                let _ = fs::remove_file(&resume);
+            }
+        }
+        return Err(error);
+    }
     partial.persist(&dest).map_err(|e| e.error)?;
+    if cacheable { let _ = fs::remove_file(&resume); }
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -136,8 +159,13 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     let rdir = private.path();
     let mut local_req = req;
     if let ImageSource::Catalog { image } = &local_req.source {
-        match resolve_download(&app, image, local_req.cache_seconds, rdir, &mut last, &cancel) {
-            Ok(path) => local_req.source = ImageSource::Downloaded { path, image: image.clone() },
+        emit(&app, &mut last, FlashProgress::new(FlashPhase::Preparing, "Checking release manifest…"));
+        let resolved = awflash_core::manifest::fetch(image).and_then(|proof| {
+            resolve_download(&app, image, local_req.cache_seconds, rdir, &mut last, &cancel)
+                .map(|path| ImageSource::Downloaded { path, image: image.clone(), proof })
+        });
+        match resolved {
+            Ok(source) => local_req.source = source,
             Err(e) => {
                 finish_error(&app, &mut last, e);
                 reset_state(&app);

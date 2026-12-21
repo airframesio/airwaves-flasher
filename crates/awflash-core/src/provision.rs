@@ -1,11 +1,5 @@
-//! Provision the AWCFG config partition on a just-written card.
-//!
-//! Current Airwaves OS images do NOT ship an AWCFG partition (it's created by
-//! the on-device installer). For direct-boot boards we create it here: add a
-//! FAT partition at the tail of the device, build a FAT filesystem in memory
-//! with `airwaves-install.json`, and write it — all via sector-aligned writes
-//! on the raw device, so no mount/partition-reread is needed. On first boot the
-//! device's `airwaves-preconfig` finds the `AWCFG` label and applies the config.
+//! Reuse the shipped AWCFG filesystem. Only legacy images need a new partition.
+//! Read and write through the device handle without mounting a volume.
 
 use crate::customize::build_install_json;
 use crate::error::{FlashError, Result};
@@ -26,6 +20,134 @@ Edit airwaves-install.json on any computer (Windows/macOS/Linux) to pre-configur
 this device. It is applied automatically on first boot. To re-apply on an\n\
 already-set-up device, also create an empty file named apply.conf.\n";
 
+// Inspect small, bounded FAT partitions only. On Pi the existing AWCFG
+// usually occupies MBR slot 3 and the empty fourth slot must stay empty.
+fn invalid(s: &str) -> FlashError {
+    FlashError::Customize(s.into())
+}
+
+fn read_at(dev: &mut File, sector: u64, size: usize) -> Result<Vec<u8>> {
+    dev.seek(SeekFrom::Start(
+        sector
+            .checked_mul(SECTOR)
+            .ok_or_else(|| invalid("Invalid partition offset"))?,
+    ))?;
+    let mut bytes = vec![0; size];
+    dev.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn locate(dev: &mut File, capacity: u64) -> Result<Option<(u64, usize)>> {
+    let table = read_at(dev, 0, 1024)?;
+    if table[510..512] != [0x55, 0xaa] {
+        return Ok(None);
+    }
+    let mut regions = Vec::new();
+    let h = &table[512..];
+    if &h[..8] == b"EFI PART" {
+        let len = u32(h, 12) as usize;
+        let count = u32(h, 80) as usize;
+        let stride = u32(h, 84) as usize;
+        let start = u64v(h, 72);
+        if !(92..=512).contains(&len)
+            || !(1..=256).contains(&count)
+            || !matches!(stride, 128 | 256 | 512)
+            || start < 2
+            || start > 2048
+            || u64v(h, 32) >= capacity / SECTOR
+            || u64v(h, 48) >= capacity / SECTOR
+            || u64v(h, 40) < start + (count * stride).div_ceil(512) as u64
+            || (count * stride) % 512 != 0
+        {
+            return Err(invalid("Invalid GPT geometry"));
+        }
+        let mut check = h.to_vec();
+        reseal_header(&mut check, len);
+        let arr = read_at(dev, start, count * stride)?;
+        if check != h || crc32fast::hash(&arr) != u32(h, 88) {
+            return Err(invalid("Invalid GPT checksum"));
+        }
+        for e in arr.chunks_exact(stride).filter(|e| e[..16] != [0; 16]) {
+            let first = u64v(e, 32);
+            let last = u64v(e, 40);
+            if first < u64v(h, 40) || last > u64v(h, 48) || last < first {
+                return Err(invalid("Invalid GPT partition"));
+            }
+            let named = entry_name(e, 0) == "AWCFG";
+            regions.push((first, last + 1, named || e[..16] == MS_BASIC_DATA, named));
+        }
+    } else {
+        for e in table[446..510].chunks_exact(16) {
+            if e[4] == 0 || e[4] == 0xee {
+                continue;
+            }
+            let start = u32(e, 8) as u64;
+            regions.push((
+                start,
+                start + u32(e, 12) as u64,
+                matches!(e[4], 1 | 4 | 6 | 11 | 12 | 14),
+                false,
+            ));
+        }
+    }
+    regions.sort_unstable();
+    let mut end = 1;
+    let mut found = None;
+    for (start, limit, fat, named) in regions {
+        if start < end || start >= limit || limit > capacity / SECTOR {
+            return Err(invalid("Overlapping or out-of-range partitions"));
+        }
+        end = limit;
+        if !fat {
+            continue;
+        }
+        let boot = read_at(dev, start, 512)?;
+        let label = if boot[22..24] == [0, 0] { 71 } else { 43 };
+        if &boot[label..label + 11] != b"AWCFG      " {
+            if named {
+                return Err(invalid("AWCFG is not a recognized FAT volume"));
+            }
+            continue;
+        }
+        let bytes = (limit - start) * SECTOR;
+        if !(1024 * 1024..=256 * 1024 * 1024).contains(&bytes) || found.is_some() {
+            return Err(invalid("Ambiguous or unsupported AWCFG partition"));
+        }
+        found = Some((start, bytes as usize));
+    }
+    Ok(found)
+}
+
+fn edit_existing(dev: &mut File, start: u64, size: usize, json: &str) -> Result<()> {
+    let mut data = read_at(dev, start, size)?;
+    let fs = fatfs::FileSystem::new(std::io::Cursor::new(&mut data[..]), fatfs::FsOptions::new())?;
+    write_file(&fs.root_dir(), "airwaves-install.json", json.as_bytes())?;
+    fs.unmount()?;
+    dev.seek(SeekFrom::Start(start * SECTOR))?;
+    dev.write_all(&data)?;
+    Ok(())
+}
+
+/// Check the final layout and exact first-boot payload after all writes.
+pub fn verify_awcfg(dev: &mut File, capacity: u64, c: &Customization) -> Result<()> {
+    let (start, size) =
+        locate(dev, capacity)?.ok_or_else(|| invalid("Missing AWCFG after configuration"))?;
+    let data = read_at(dev, start, size)?;
+    let fs = fatfs::FileSystem::new(std::io::Cursor::new(data), fatfs::FsOptions::new())?;
+    let expected = build_install_json(c);
+    let mut actual = Vec::new();
+    fs.root_dir()
+        .open_file("airwaves-install.json")?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut actual)?;
+    if actual != expected.as_bytes() {
+        return Err(invalid(
+            "First-boot settings did not verify. Reflash before booting.",
+        ));
+    }
+    Ok(())
+}
+
 /// Create (or rewrite) the AWCFG partition and write the first-boot config.
 /// Returns Ok(false) if the partition scheme is unsupported / there's no room.
 pub fn add_awcfg(dev: &mut File, device_size_bytes: u64, c: &Customization) -> Result<bool> {
@@ -34,6 +156,10 @@ pub fn add_awcfg(dev: &mut File, device_size_bytes: u64, c: &Customization) -> R
     }
     let json = build_install_json(c);
 
+    if let Some((start, size)) = locate(dev, device_size_bytes)? {
+        edit_existing(dev, start, size, &json)?;
+        return Ok(true);
+    }
     let mut sec0 = [0u8; 512];
     dev.seek(SeekFrom::Start(0)).map_err(io)?;
     dev.read_exact(&mut sec0).map_err(io)?;
@@ -73,7 +199,7 @@ fn build_fat(size_bytes: u64, json: &str) -> Result<Vec<u8>> {
             write_file(&root, "airwaves-install.json", json.as_bytes())?;
             write_file(&root, "README.txt", README.as_bytes())?;
         }
-        fs.unmount().ok();
+        fs.unmount()?;
     }
     Ok(buf)
 }
@@ -86,7 +212,7 @@ fn write_file<T: fatfs::ReadWriteSeek>(
     let mut f = root
         .create_file(name)
         .map_err(|e| FlashError::Customize(format!("create {name}: {e}")))?;
-    f.truncate().ok();
+    f.truncate()?;
     f.write_all(data)
         .map_err(|e| FlashError::Customize(format!("write {name}: {e}")))?;
     f.flush()
@@ -119,18 +245,6 @@ fn add_awcfg_gpt(dev: &mut File, device_size: u64, json: &str) -> Result<bool> {
     let mut arr = vec![0u8; arr_bytes];
     dev.seek(SeekFrom::Start(entry_lba * SECTOR)).map_err(io)?;
     dev.read_exact(&mut arr).map_err(io)?;
-
-    // existing AWCFG (by partition name) → just rewrite its FAT, no GPT change
-    if let Some(i) = (0..num as usize).find(|&i| entry_name(&arr, i * esize as usize) == "AWCFG") {
-        let off = i * esize as usize;
-        let first = u64v(&arr, off + 32);
-        let last = u64v(&arr, off + 40);
-        let region = (last - first + 1) * SECTOR;
-        let fat = build_fat(region.min(256 * 1024 * 1024), json)?;
-        dev.seek(SeekFrom::Start(first * SECTOR)).map_err(io)?;
-        dev.write_all(&fat).map_err(io)?;
-        return Ok(true);
-    }
 
     // find a free entry slot + the end of the last used partition
     let mut slot = None;
@@ -185,7 +299,8 @@ fn add_awcfg_gpt(dev: &mut File, device_size: u64, json: &str) -> Result<bool> {
 
     // ---- write the backup GPT at the device end ----------------------------
     let backup_arr_lba = dev_last - arr_sectors;
-    dev.seek(SeekFrom::Start(backup_arr_lba * SECTOR)).map_err(io)?;
+    dev.seek(SeekFrom::Start(backup_arr_lba * SECTOR))
+        .map_err(io)?;
     dev.write_all(&arr).map_err(io)?;
     let mut bhdr = hdr;
     put_u64(&mut bhdr, 24, dev_last); // my_lba
@@ -203,7 +318,12 @@ fn add_awcfg_gpt(dev: &mut File, device_size: u64, json: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn add_awcfg_mbr(dev: &mut File, mbr: &mut [u8; 512], device_size: u64, json: &str) -> Result<bool> {
+fn add_awcfg_mbr(
+    dev: &mut File,
+    mbr: &mut [u8; 512],
+    device_size: u64,
+    json: &str,
+) -> Result<bool> {
     let total = device_size / SECTOR;
     let dev_last = total - 1;
     // find a free primary slot + the end of used partitions
@@ -247,7 +367,7 @@ fn add_awcfg_mbr(dev: &mut File, mbr: &mut [u8; 512], device_size: u64, json: &s
 }
 
 // ---- helpers ---------------------------------------------------------------
-fn reseal_header(hdr: &mut [u8; 512], hsize: usize) {
+fn reseal_header(hdr: &mut [u8], hsize: usize) {
     put_u32(hdr, 16, 0);
     let crc = crc32fast::hash(&hdr[..hsize.min(512)]);
     put_u32(hdr, 16, crc);
@@ -296,4 +416,77 @@ fn put_u64(b: &mut [u8], o: usize, v: u64) {
 }
 fn io(e: std::io::Error) -> FlashError {
     FlashError::Customize(e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn settings(name: &str) -> Customization {
+        serde_json::from_value(
+            serde_json::json!({"enabled":true,"wifi":{"ssid":""},"hostname":name}),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn reuse_existing_mbr_volume_preserve_files_and_check_final_payload() {
+        let mut disk = tempfile::tempfile().unwrap();
+        let cap = 256 * 1024 * 1024;
+        disk.set_len(cap).unwrap();
+        let mut header = [0; 512];
+        header[510..].copy_from_slice(&[0x55, 0xaa]);
+        let slot = 446 + 2 * 16;
+        header[slot + 4] = 12;
+        put_u32(&mut header, slot + 8, 2048);
+        put_u32(&mut header, slot + 12, 131072);
+        disk.write_all(&header).unwrap();
+        disk.seek(SeekFrom::Start(2048 * 512)).unwrap();
+        let mut data = build_fat(AWCFG_BYTES, "{}").unwrap();
+        {
+            let fs = fatfs::FileSystem::new(
+                std::io::Cursor::new(&mut data[..]),
+                fatfs::FsOptions::new(),
+            )
+            .unwrap();
+            write_file(&fs.root_dir(), "notes.txt", b"preserve user content").unwrap();
+            fs.unmount().unwrap();
+        }
+        disk.write_all(&data).unwrap();
+        drop(data);
+        let config = settings("receiver");
+        assert!(add_awcfg(&mut disk, cap, &config).unwrap());
+        verify_awcfg(&mut disk, cap, &config).unwrap();
+        assert!(verify_awcfg(&mut disk, cap, &settings("wrong")).is_err());
+        assert_eq!(read_at(&mut disk, 0, 512).unwrap(), header);
+        let bytes = read_at(&mut disk, 2048, AWCFG_BYTES as usize).unwrap();
+        let fs =
+            fatfs::FileSystem::new(std::io::Cursor::new(bytes), fatfs::FsOptions::new()).unwrap();
+        let mut note = String::new();
+        fs.root_dir()
+            .open_file("notes.txt")
+            .unwrap()
+            .read_to_string(&mut note)
+            .unwrap();
+        assert_eq!(note, "preserve user content");
+        // A duplicate label is unsafe even when one entry looks newer.
+        header.copy_within(slot..slot + 16, slot + 16);
+        put_u32(&mut header, slot + 24, 204800);
+        disk.rewind().unwrap();
+        disk.write_all(&header).unwrap();
+        disk.seek(SeekFrom::Start(204800 * 512)).unwrap();
+        let boot = read_at(&mut disk, 2048, 512).unwrap();
+        disk.seek(SeekFrom::Start(204800 * 512)).unwrap();
+        disk.write_all(&boot).unwrap();
+        assert!(add_awcfg(&mut disk, cap, &config).is_err());
+    }
+
+    #[test]
+    fn reject_broken_geometry_without_touching_the_table() {
+        let mut disk = tempfile::tempfile().unwrap();
+        let mut data = [0u8; 1024];
+        data[510..512].copy_from_slice(&[0x55, 0xaa]);
+        data[512..520].copy_from_slice(b"EFI PART");
+        disk.write_all(&data).unwrap();
+        assert!(add_awcfg(&mut disk, 1024 * 1024 * 1024, &settings("pi")).is_err());
+        assert_eq!(read_at(&mut disk, 0, 1024).unwrap(), data);
+    }
 }

@@ -13,8 +13,8 @@ export const mockCatalog: Catalog = {
   updated: sampleUpdated,
   source: 'bundled',
   channels: ['stable', 'beta', 'dev'],
-  devices: armbianDevices,
-  images: airwavesImages,
+  devices: [...armbianDevices,{id:'liveusb-x86',name:'Live USB installer (x86 UEFI)',icon:'x86',arch:'amd64',description:'Boot or install',vendor:'PC / x86',tags:['installer']}],
+  images: [...airwavesImages, {...airwavesImages[0],device:'liveusb-x86',channel:'stable',id:'liveusb-test',name:'Live USB installer (x86 UEFI)'}],
 };
 
 export const mockDrives: DriveInfo[] = [

@@ -32,6 +32,9 @@ try {
 
   await see('Ready to flash');
   await capture('choose-image');
+  await button('Choose x86 Live USB installer').click();
+  await see('Boot a UEFI PC');
+  assert(await button('Next').isEnabled());
   await button(/Raspberry Pi 3 \/ 4/).first().click();
   await button('Next').click();
   await see('SanDisk Extreme');
@@ -41,6 +44,20 @@ try {
   await see('Pre-configure the device');
   await page.getByRole('switch').first().click();
   await capture('customize');
+  await page.getByText('Saved profiles & first-boot recovery').click();
+  await page.locator('#hostname').fill('receiver-test');
+  await page.locator('.subform').getByRole('switch').first().click();
+  await page.locator('#ssid').fill('receiver-wifi');
+  await page.locator('input[type="password"]').fill('dummy-profile-secret');
+  await page.getByLabel('Profile name').fill('My receiver');
+  await button('Save profile').click();
+  const stored = await page.evaluate(() => JSON.stringify(localStorage));
+  assert(!stored.includes('dummy-profile-secret'));
+  await page.locator('#hostname').fill('different');
+  await button('Load').click();
+  assert.equal(await page.locator('#hostname').inputValue(), 'receiver-test');
+  assert.equal(await page.locator('input[type="password"]').inputValue(), '');
+  await button('Remove').click();
   await button('Back').click();
   await button('Back').click();
 
@@ -95,6 +112,11 @@ try {
   await see('Ready to boot');
   await capture('done');
   assert.equal(await button('Find my receiver').count(), 1);
+  await button('Find receivers on this network').click();
+  await see('airwaves-demo.local');
+  await page.getByText('Diagnostics & export').click();
+  const report = await page.locator('details.utility pre').innerText();
+  assert(!report.includes('/dev/') && !report.includes('receiver-wifi'));
   assert.deepEqual(errors, []);
   console.log('Release, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');
 } finally {

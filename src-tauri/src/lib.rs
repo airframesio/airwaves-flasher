@@ -1,4 +1,5 @@
 mod commands;
+mod tools;
 mod orchestrator;
 mod state;
 
@@ -8,6 +9,7 @@ use std::sync::Mutex;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(RunState::default()))
@@ -25,6 +27,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tools::discover_receivers,
+            tools::export_recovery,
+            tools::export_diagnostics,
+            tools::check_update,
+            tools::install_update,
             commands::fetch_catalog,
             commands::list_drives,
             commands::inspect_image,

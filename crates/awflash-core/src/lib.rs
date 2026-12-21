@@ -14,6 +14,7 @@ pub mod escalation;
 pub mod flash;
 pub mod inspect;
 pub mod model;
+pub mod manifest;
 pub mod progress;
 pub mod provision;
 pub mod sshkeys;

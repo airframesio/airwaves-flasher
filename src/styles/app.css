@@ -1426,3 +1426,28 @@
 }
 .review-pair strong { color: var(--cream); font-size: 1rem; }
 .modal__body { overflow-wrap: anywhere; }
+
+/* Profile, receiver and maintenance actions */
+.utility {
+  width: 100%;
+  max-width: 580px;
+  margin: 0.85rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--cream-dim);
+  font-size: 0.87rem;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.utility strong, .utility summary { color: var(--cream); }
+.utility summary { cursor: pointer; font-weight: 600; }
+.utility p:not(:empty), .utility .toolrow { margin: 0.65rem 0; }
+.utility label { display: block; margin-bottom: 0.6rem; }
+.utility pre { overflow: auto; max-height: 180px; }
+.toolrow { display: flex; align-items: center; gap: 0.65rem; justify-content: space-between; flex-wrap: wrap; }
+.toolrow strong { flex: 1; }
+.toolrow .input { min-width: 9rem; flex: 1; }
+.modal { max-height: calc(100vh - 3rem); display: flex; flex-direction: column; }
+.modal__body { overflow-y: auto; }

@@ -1,6 +1,7 @@
 import { CheckCircle2, XCircle, RotateCcw, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useFlasher } from '../store';
 import { openExternal } from '../lib/api';
+import { Discover, Diagnostics } from '../components/AfterFlash';
 import { isCustom } from '../types';
 import { isValidHostname } from '../lib/format';
 
@@ -10,6 +11,7 @@ export function DoneStep() {
   const verified = useFlasher((s) => s.settings.verifyAfterWrite);
   const ok = !flashError && !cancelled;
 
+  const live = source?.kind === 'catalog' && source.image.device === 'liveusb-x86';
   const custom = isCustom(source);
   const hostname = customization.hostname;
   const dashboardUrl = customization.enabled && !flashWarning && isValidHostname(hostname)
@@ -64,8 +66,8 @@ export function DoneStep() {
             <div className="nextstep">
               <span className="nextstep__n">2</span>
               <p>
-                Insert it into your device and power on. First boot takes a minute or two while it
-                expands the filesystem and starts the feeder stack.
+                {live ? 'Boot the PC from the USB in UEFI mode. Try the live system or choose the installer. Installing erases the selected internal disk.' :
+                  'Insert the drive and power on. Allow a few minutes for first boot.'}
               </p>
             </div>
             <div className="nextstep">
@@ -90,6 +92,8 @@ export function DoneStep() {
           )
         )}
 
+        {ok && !custom && <Discover />}
+        <Diagnostics />
         <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1.8rem' }}>
           <button className="btn btn--primary" onClick={reset}>
             <RotateCcw size={15} /> Flash another

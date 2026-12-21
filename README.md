@@ -130,8 +130,9 @@ https://raw.githubusercontent.com/airframesio/airwaves-os/main/flasher/catalog.j
 ```
 
 The desktop app supplements this list with uploaded board images such as
-`Airwaves_OS_1.0.77_Rpi4b_noble_current_6.18.68_minimal.img.xz`. It excludes
-LiveUSB, update archives, drafts and assets without a valid SHA-256 digest.
+`Airwaves_OS_1.0.77_Rpi4b_noble_current_6.18.68_minimal.img.xz`. The x86 UEFI Live USB installer has its own picker entry. Boot it to try the OS
+or run the interactive installer. Writing a Live USB never authorizes an install
+on the PC. Update archives, drafts and assets without a SHA-256 are excluded.
 The most recent flashable image can trail the latest dashboard update.
 
 `downloadSha256` checks compressed downloads, including cache hits. Custom
@@ -149,10 +150,61 @@ node scripts/gen-catalog.mjs --images-only ../airwaves-os/flasher/catalog.json
 ```
 
 This data is for the browser mock and board directory. Version
-filtering is channel-aware: legacy Armbian-era date versions (`23.11.*`, `24.*`)
-are always hidden, stable/beta require `>= 1.0.37`, and dev also permits earlier 1.x builds.
+filtering hides legacy Armbian date versions. Official builds start at 1.0.41.
+The app checks the signed SHA256SUMS against the pinned Airwaves OS Minisign
+key, exact release tag and filename. The writer checks the signed manifest again
+before using the cached or downloaded image. Custom catalogs and local images
+require independent trust in the publisher. With caching enabled, interrupted
+downloads with a known length and digest can resume. The whole file must match.
 
 ---
+
+## First boot and recovery
+
+- Save profiles on this computer to reuse the network name, hostname, time zone,
+  update channel and public SSH keys. Choose a unique hostname for each device.
+  Enter Wi-Fi passwords again when loading a profile.
+- Flasher updates an existing AWCFG volume in place. It reads the resulting
+  settings back even if full image verification is off. If configuration fails,
+  use the recovery export or start over after checking the image and drive.
+- To reapply settings, back up the powered-off receiver’s AWCFG partition,
+  then extract both files from the recovery ZIP to its root and boot. The
+  apply.conf trigger requests configuration only. Protect and delete any ZIP
+  containing a Wi-Fi password once the receiver is configured.
+- After boot, search on the same network and confirm the .local hostname before
+  opening the dashboard. Discovery uses mDNS and does not authenticate devices.
+  If multicast is blocked, use the address in the router's client list.
+- Preview and export a diagnostic report from the result screen. It contains
+  stage names, counts and software versions. It omits paths, drive identifiers,
+  raw logs and first-boot settings.
+
+## Packaging and update checks
+
+The tag workflow creates drafts only. Set the repository variable
+`FLASHER_UPDATER_PUBLIC_KEY` and secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for updater artifacts. Use a dedicated
+Tauri key pair and keep a secure backup. The updater checks the signed version
+before installation. Without a key, or for a Linux distribution package,
+the app checks for public releases and offers manual downloads. Users can
+disable startup checks in Settings. In-app installation requires confirmation
+and is blocked during a write.
+
+For macOS, configure `APPLE_CERTIFICATE` (base64 P12),
+`APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`,
+`APPLE_API_KEY` (key ID) and `APPLE_API_PRIVATE_KEY` (P8 contents) as secrets.
+For Windows, configure `WINDOWS_CERTIFICATE` (base64 PFX) and
+`WINDOWS_CERTIFICATE_PASSWORD` on Windows runners with an exportable signing
+certificate. Unsigned builds are for internal testing only.
+
+Before publication, verify Developer ID and stapled notarization, Authenticode
+timestamps, updater signatures for all platforms and the SHA-256 inventory.
+Run `python3 scripts/check-release.py /path/to/awflash-helper` with 6 GiB free
+for a file-only signed Raspberry Pi release test. On each host OS use an
+explicitly designated spare card or USB drive. Check drive removal, permission
+denial, cancellation, full write, read-back, ejection and boot. Confirm the
+expected hostname and dashboard, a single AWCFG, the Live USB installer and
+a custom image with a known hash. Record the host, reader, drive size and
+result without credentials. Keep failed or untested drafts unpublished.
 
 ## Status / verification
 
@@ -169,4 +221,3 @@ are always hidden, stable/beta require `>= 1.0.37`, and dev also permits earlier
 ## License
 
 MIT © Airframes
-# airwaves-flasher

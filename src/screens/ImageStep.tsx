@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useFlasher } from '../store';
 import { validSource, type Channel, type CatalogDevice, type CatalogImage, type LocalImage } from '../types';
+import { Updates } from '../components/Updates';
 import { Select } from '../components/Select';
 import { VendorBadge } from '../components/VendorBadge';
 import { BoardThumb } from '../components/BoardThumb';
@@ -159,7 +160,7 @@ export function ImageStep() {
   return (
     <div className="stage__inner">
       <div className="stage__head">
-        <span className="kicker">Step 1 — Image source</span>
+        <div className="toolrow"><span className="kicker">Step 1 — Image source</span><Updates compact /></div>
         <h1 className="stage__title">Choose an image</h1>
       </div>
 
@@ -205,7 +206,9 @@ export function ImageStep() {
             </button>
           ))}
         </div>
-        <span className="section__hint">Start with stable for everyday use</span>
+        {hasImage('liveusb-x86') ?
+          <button className="linkbtn" onClick={() => { setVendor(null); setQuery(''); selectBoard('liveusb-x86'); }}>Choose x86 Live USB installer</button>
+          : <span className="section__hint">Start with stable for everyday use</span>}
       </div>
 
       <div className="searchbar">
@@ -537,6 +540,9 @@ function VersionPanel({
           {selected.released && <span>· released {formatDate(selected.released)}</span>}
         </div>
       </div>
+      {selected.device === 'liveusb-x86' && <p className="field__hint">Boot a UEFI PC from USB to try Airwaves OS or install it separately.</p>}
+      {selected.url.startsWith('https://github.com/airframesio/airwaves-os/releases/download/') &&
+        <p className="field__hint">Flasher will check the publisher’s signature and image checksum before writing.</p>}
       {(selected.notes || selected.notesUrl) && (
         <div className="versionpanel__notes">
           {selected.notes && <p>{selected.notes}</p>}

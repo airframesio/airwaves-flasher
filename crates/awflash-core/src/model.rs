@@ -168,7 +168,7 @@ pub enum ImageSource {
     Catalog { image: CatalogImage },
     Local { file: LocalImage },
     /// Native handoff after download. Retain both hashes and the storage minimum.
-    Downloaded { image: CatalogImage, path: String },
+    Downloaded { image: CatalogImage, path: String, #[serde(default)] proof: Option<crate::manifest::SignedManifest> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

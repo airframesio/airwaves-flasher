@@ -14,6 +14,8 @@ import { formatBytes } from './lib/format';
 import { DEFAULT_CATALOG_URL, isCustom, validSource } from './types';
 import { Select } from './components/Select';
 import './styles/app.css';
+import { Updates } from './components/Updates';
+import { isValidHostname } from './lib/format';
 
 export default function App() {
   const store = useFlasher();
@@ -27,6 +29,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const c = store.customization;
+  const invalidSetup = !isCustom(source) && c.enabled && (
+    (!!c.hostname && !isValidHostname(c.hostname)) || (c.wifiEnabled && !c.wifi.ssid.trim())
+  );
   const sourceLabel =
     source?.kind === 'catalog'
       ? source.image.name
@@ -105,7 +111,7 @@ export default function App() {
                 {step === 'customize' && (
                   <button
                     className="btn btn--primary"
-                    disabled={!source || !drive}
+                    disabled={!source || !drive || invalidSetup}
                     onClick={() => setConfirm(true)}
                   >
                     <Flame size={15} /> {isCustom(source) ? 'Write custom image' : 'Write Airwaves OS'}
@@ -164,6 +170,8 @@ function ConfirmErase({ onCancel, onConfirm }: { onCancel: () => void; onConfirm
           Everything on this device will be <strong>permanently erased</strong> and replaced with{' '}
           <strong className="image-name">{source.kind === 'local' ? source.file.name : source.image.name}</strong>.
           {source.kind === 'local' && source.file.archiveEntry && <p className="image-name">Inside ZIP · {source.file.archiveEntry}</p>}
+          {source.kind === 'catalog' && source.image.device === 'liveusb-x86' &&
+            <p>This writes a bootable USB. Any installation to the PC’s internal drive happens later, on the PC.</p>}
           {!verify && <p>Read-back verification is off.</p>}
           <div className="modal__target">
             {drive.description || 'Storage device'} · {formatBytes(drive.sizeBytes)}
@@ -211,6 +219,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="modal__body">
+          <Updates />
           <div className="field">
             <label className="field__label">Catalog URL</label>
             <input
@@ -272,8 +281,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
               onChange={(v) => updateSettings({ cacheHours: Number(v) })}
             />
             <div className="field__hint">
-              Reuse a downloaded image if you re-flash within this window — no second download
-              if a write fails.
+              Reuse verified images and resume interrupted downloads when the server supports it.
             </div>
           </div>
         </div>
