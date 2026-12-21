@@ -31,6 +31,8 @@ try {
   };
 
   await see('Ready to flash');
+  assert(await page.locator('.cardgrid .selectcard:not(:disabled)').evaluateAll(cards =>
+    cards.length > 0 && cards.every(card => card.scrollWidth <= card.clientWidth + 1)));
   await capture('choose-image');
   await button('Choose x86 Live USB installer').click();
   await see('Boot a UEFI PC');

@@ -199,7 +199,8 @@ certificate. Unsigned builds are for internal testing only.
 Before publication, verify Developer ID and stapled notarization, Authenticode
 timestamps, updater signatures for all platforms and the SHA-256 inventory.
 Run `python3 scripts/check-release.py /path/to/awflash-helper` with 6 GiB free
-for a file-only signed Raspberry Pi release test. On each host OS use an
+for a file-only signed Raspberry Pi release test. Add `--board all` with at least
+12 GiB free to also test the x86 UEFI and Live USB images. On each host OS use an
 explicitly designated spare card or USB drive. Check drive removal, permission
 denial, cancellation, full write, read-back, ejection and boot. Confirm the
 expected hostname and dashboard, a single AWCFG, the Live USB installer and

@@ -30,6 +30,9 @@ fn identity(image: &CatalogImage) -> Result<(&str, &str)> {
         .or_else(|| version.strip_suffix("-beta"))
         .unwrap_or(version);
     if version != image.os_version
+        || (tag.ends_with("-dev") && image.channel != "dev")
+        || (tag.ends_with("-beta") && image.channel != "beta")
+        || !crate::catalog::matches_channel(file, version, &image.channel)
         || !tag
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))

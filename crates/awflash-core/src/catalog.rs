@@ -120,9 +120,11 @@ async fn fetch_catalog_json(url: &str) -> Result<Catalog> {
 }
 
 fn validate_inventory(mut cat: Catalog, url: &str) -> Result<Catalog> {
-    if url==DEFAULT_CATALOG {
-        cat.images.retain(|image| image.url.starts_with(crate::manifest::PREFIX) &&
-            version(&image.os_version).is_some_and(|v|v>=(1,0,41)));
+    if url == DEFAULT_CATALOG {
+        cat.images.retain(|image| {
+            image.url.starts_with(crate::manifest::PREFIX)
+                && version(&image.os_version).is_some_and(|v| v >= (1, 0, 41))
+        });
     }
     prune(&mut cat);
     // A reachable custom feed can deliberately offer zero compatible images.
@@ -194,7 +196,7 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
         } else {
             (tag, if rel.prerelease { "beta" } else { "stable" })
         };
-        if !version_supported(os_version, channel) || version(os_version) < Some((1,0,41)) {
+        if !version_supported(os_version, channel) || version(os_version) < Some((1, 0, 41)) {
             continue;
         }
 
@@ -202,6 +204,9 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
             let Some((slug, ext)) = parse_image_asset(&asset.name, os_version) else {
                 continue;
             };
+            if !matches_channel(&asset.name, os_version, channel) {
+                continue;
+            }
             let Some(digest) = asset
                 .digest
                 .as_deref()
@@ -245,7 +250,11 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
                 download_sha256: Some(digest.to_owned()),
                 sha256: None,
                 // Account for the usable capacity of nominal 16 GB media.
-                min_storage_bytes: Some(if live { asset.size } else { 14 * 1024 * 1024 * 1024 }),
+                min_storage_bytes: Some(if live {
+                    asset.size
+                } else {
+                    14 * 1024 * 1024 * 1024
+                }),
                 latest: None,
             });
         }
@@ -273,6 +282,29 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
     })
 }
 
+pub(crate) fn matches_channel(name: &str, version: &str, channel: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("airwaves_os_")
+        .or_else(|| lower.strip_prefix("airwaves-os-"))
+    else {
+        return false;
+    };
+    let build = rest
+        .strip_prefix("liveusb_")
+        .unwrap_or(rest)
+        .split('_')
+        .next()
+        .unwrap_or("");
+    match build
+        .strip_prefix(version)
+        .and_then(|tail| tail.strip_prefix('-'))
+    {
+        Some(suffix @ ("beta" | "dev")) => suffix == channel,
+        _ => true,
+    }
+}
+
 /// Current Armbian names carry the version (optionally a build hash), then
 /// the board ID. Never present the separate LiveUSB installer as a board.
 pub(crate) fn parse_image_asset(name: &str, version: &str) -> Option<(String, Compression)> {
@@ -286,11 +318,16 @@ pub(crate) fn parse_image_asset(name: &str, version: &str) -> Option<(String, Co
         .strip_prefix("airwaves_os_")
         .or_else(|| stem.strip_prefix("airwaves-os-"))?;
     if let Some(live) = rest.strip_prefix("liveusb_") {
-        let (build,flavor) = live.split_once("_x86_uefi_")?;
-        let (base,suffix)=build.split_once('-').unwrap_or((build,"release"));
-        return (base==version && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
-            && !flavor.is_empty() && flavor.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-'))
-            .then_some(("liveusb-x86".into(),compression));
+        let (build, flavor) = live.split_once("_x86_uefi_")?;
+        let (base, suffix) = build.split_once('-').unwrap_or((build, "release"));
+        return (base == version
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !flavor.is_empty()
+            && flavor
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then_some(("liveusb-x86".into(), compression));
     }
     let board = if let Some((build, fields)) = rest.split_once('_') {
         let base = build.split_once('-').map_or(build, |(v, _)| v);
@@ -340,8 +377,13 @@ fn make_device(slug: &str) -> CatalogDevice {
             "Raspberry Pi",
             "64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.",
         ),
-        "liveusb-x86" => ("Live USB installer (x86 UEFI)", "x86", "amd64", "PC / x86",
-            "Boot from USB to try Airwaves OS or start the interactive installer."),
+        "liveusb-x86" => (
+            "Live USB installer (x86 UEFI)",
+            "x86",
+            "amd64",
+            "PC / x86",
+            "Boot from USB to try Airwaves OS or start the interactive installer.",
+        ),
         "uefi-x86" => (
             "PC / Mini-PC (x86 UEFI)",
             "x86",
@@ -395,10 +437,13 @@ mod tests {
 
     #[test]
     fn live_usb_build_variants() {
-        for suffix in ["","-beta","-dev","-d9ab176"] {
-            let name=format!("Airwaves_OS_LiveUSB_1.0.80{suffix}_x86_UEFI_trixie.img.xz");
-            assert_eq!(parse_image_asset(&name,"1.0.80").unwrap().0,"liveusb-x86");
-            assert!(parse_image_asset(&name,"1.0.79").is_none());
+        let beta = "Airwaves_OS_LiveUSB_1.0.80-beta_x86_UEFI_trixie.img.xz";
+        assert!(!matches_channel(beta, "1.0.80", "stable"));
+        assert!(matches_channel(beta, "1.0.80", "beta"));
+        for suffix in ["", "-beta", "-dev", "-d9ab176"] {
+            let name = format!("Airwaves_OS_LiveUSB_1.0.80{suffix}_x86_UEFI_trixie.img.xz");
+            assert_eq!(parse_image_asset(&name, "1.0.80").unwrap().0, "liveusb-x86");
+            assert!(parse_image_asset(&name, "1.0.79").is_none());
         }
     }
 
@@ -429,7 +474,10 @@ mod tests {
         assert_eq!(cat.images[1].id, "rpi4b-stable-1.0.77");
         assert_eq!(cat.devices[1].name, "Raspberry Pi 3 / 4");
         assert_eq!(cat.images[2].id, "liveusb-x86-stable-1.0.77");
-        assert_eq!(cat.images[2].min_storage_bytes, Some(cat.images[2].download_size));
+        assert_eq!(
+            cat.images[2].min_storage_bytes,
+            Some(cat.images[2].download_size)
+        );
         assert_eq!(cat.images[0].download_sha256, Some("ab".repeat(32)));
         assert!(cat.images[0].sha256.is_none());
     }
@@ -495,9 +543,11 @@ mod tests {
         let mut feed = from_releases(vec![release(
             "v1.0.77",
             "Airwaves_OS_1.0.77_Rpi4b_noble.img.xz",
-        )]).unwrap();
+        )])
+        .unwrap();
         feed.images[0].os_version = "1.0.1".into();
-        let custom = validate_inventory(feed.clone(), "https://example.invalid/catalog.json").unwrap();
+        let custom =
+            validate_inventory(feed.clone(), "https://example.invalid/catalog.json").unwrap();
         assert!(custom.images.is_empty() && custom.devices.is_empty());
         assert!(validate_inventory(feed, DEFAULT_CATALOG).is_err());
     }

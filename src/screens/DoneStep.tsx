@@ -94,7 +94,7 @@ export function DoneStep() {
 
         {ok && !custom && <Discover />}
         <Diagnostics />
-        <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1.8rem' }}>
+        <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1rem' }}>
           <button className="btn btn--primary" onClick={reset}>
             <RotateCcw size={15} /> Flash another
           </button>

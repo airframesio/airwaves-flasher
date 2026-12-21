@@ -309,6 +309,8 @@
   flex: 1;
 }
 .selectcard__title {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   font-weight: 700;
   font-size: 0.98rem;
   display: flex;
@@ -1189,11 +1191,11 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding-top: 1.5rem;
+  padding-top: 0;
 }
 .result__badge {
-  width: 96px;
-  height: 96px;
+  width: 72px;
+  height: 72px;
   display: grid;
   place-items: center;
   border-radius: 50%;

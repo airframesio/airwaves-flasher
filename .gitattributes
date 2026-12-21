@@ -1,0 +1,3 @@
+# Preserve the exact publisher bytes, including when core.autocrlf is enabled.
+crates/awflash-core/tests/release/* -text
+crates/awflash-core/src/airwaves.pub -text
