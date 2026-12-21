@@ -1,14 +1,18 @@
 import { CheckCircle2, XCircle, RotateCcw, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useFlasher } from '../store';
 import { openExternal } from '../lib/api';
+import { isValidHostname } from '../lib/format';
 
 export function DoneStep() {
   const { flashError, flashWarning, drive, customization, source, logs, reset } = useFlasher();
-  const ok = !flashError;
+  const cancelled = useFlasher((s) => s.progress?.phase === 'cancelled');
+  const verified = useFlasher((s) => s.settings.verifyAfterWrite);
+  const ok = !flashError && !cancelled;
 
-  const hostname =
-    customization.enabled && customization.hostname ? customization.hostname : 'airwaves';
-  const dashboardUrl = `http://${hostname}.local`;
+  const hostname = customization.hostname;
+  const dashboardUrl = customization.enabled && !flashWarning && isValidHostname(hostname)
+    ? `http://${hostname}.local`
+    : null;
   const deviceName =
     source?.kind === 'catalog' ? source.image.name : 'Airwaves OS';
 
@@ -19,12 +23,13 @@ export function DoneStep() {
           {ok ? <CheckCircle2 size={48} strokeWidth={1.4} /> : <XCircle size={48} strokeWidth={1.4} />}
         </div>
 
-        <h1 className="result__title">{ok ? 'Ready to fly' : 'Flash failed'}</h1>
+        <h1 className="result__title">{ok ? 'Ready to boot' : cancelled ? 'Flash cancelled' : 'Flash failed'}</h1>
         <p className="result__msg">
           {ok ? (
             <>
-              {deviceName} was written and verified on{' '}
-              <span className="mono">{drive?.device}</span>. Your card is ready.
+              {deviceName} was written{verified ? ' and verified' : ''} on{' '}
+              <span className="mono">{drive?.device}</span>.
+              {!verified && ' Read-back verification was turned off.'}
             </>
           ) : (
             flashError
@@ -46,7 +51,7 @@ export function DoneStep() {
             <div className="nextsteps__head">Next steps</div>
             <div className="nextstep">
               <span className="nextstep__n">1</span>
-              <p>Remove the card or drive — it’s already been ejected safely.</p>
+              <p>If the drive is still mounted, eject it before removing it.</p>
             </div>
             <div className="nextstep">
               <span className="nextstep__n">2</span>
@@ -58,8 +63,12 @@ export function DoneStep() {
             <div className="nextstep">
               <span className="nextstep__n">3</span>
               <p>
-                Open <code>{dashboardUrl}</code> on the same network to finish setup — name your
-                station, set its location and choose what to feed.
+                {dashboardUrl ? (
+                  <>Open <code>{dashboardUrl}</code> on the same network to finish setup.</>
+                ) : (
+                  <>Find the device in your router’s client list. Its default name starts with{' '}
+                    <code>airwaves-</code>. Open its IP address in your browser.</>
+                )}
               </p>
             </div>
           </div>
@@ -77,8 +86,8 @@ export function DoneStep() {
             <RotateCcw size={15} /> Flash another
           </button>
           {ok && (
-            <button className="btn btn--ghost" onClick={() => openExternal(dashboardUrl)}>
-              <ExternalLink size={15} /> Open dashboard
+            <button className="btn btn--ghost" onClick={() => openExternal(dashboardUrl ?? 'https://docs.airframes.io/docs/aros/setup/')}>
+              <ExternalLink size={15} /> {dashboardUrl ? 'Open dashboard' : 'Find my receiver'}
             </button>
           )}
         </div>

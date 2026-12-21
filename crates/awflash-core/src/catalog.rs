@@ -85,9 +85,14 @@ fn merge_published(cat: &mut Catalog, github: Catalog) {
         }
     }
     for img in github.images {
-        if !cat.images.iter().any(|i| {
+        if let Some(existing) = cat.images.iter_mut().find(|i| {
             i.device == img.device && i.channel == img.channel && i.os_version == img.os_version
         }) {
+            // A digest identifies bytes at this URL, not every build of a version.
+            if existing.url == img.url && existing.download_sha256.is_none() {
+                existing.download_sha256 = img.download_sha256;
+            }
+        } else {
             cat.images.push(img);
         }
     }
@@ -221,7 +226,8 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
                 extract_size: 0,
                 download_sha256: Some(digest.to_owned()),
                 sha256: None,
-                min_storage_bytes: Some(16_000_000_000),
+                // Account for the usable capacity of nominal 16 GB media.
+                min_storage_bytes: Some(14 * 1024 * 1024 * 1024),
                 latest: None,
             });
         }
@@ -404,6 +410,30 @@ mod tests {
         let mut wrong = valid();
         wrong.assets[0].name = "Airwaves_OS_1.0.76_Rpi4b_noble.img.xz".into();
         assert!(from_releases(vec![draft, missing, partial, malformed, wrong]).is_err());
+    }
+
+    #[test]
+    fn merge_only_backfills_a_digest_for_the_same_url() {
+        let github = from_releases(vec![release(
+            "v1.0.77",
+            "Airwaves_OS_1.0.77_Rpi4b_noble.img.xz",
+        )])
+        .unwrap();
+        let mut curated = github.clone();
+        curated.images[0].download_sha256 = None;
+        curated.images[0].notes = Some("Board notes".into());
+        merge_published(&mut curated, github.clone());
+        assert_eq!(curated.images[0].download_sha256, Some("ab".repeat(32)));
+        assert_eq!(curated.images[0].notes.as_deref(), Some("Board notes"));
+
+        curated.images[0].download_sha256 = Some("cd".repeat(32));
+        merge_published(&mut curated, github.clone());
+        assert_eq!(curated.images[0].download_sha256, Some("cd".repeat(32)));
+
+        curated.images[0].download_sha256 = None;
+        curated.images[0].url.push_str("?different-build");
+        merge_published(&mut curated, github);
+        assert!(curated.images[0].download_sha256.is_none());
     }
 
     #[test]

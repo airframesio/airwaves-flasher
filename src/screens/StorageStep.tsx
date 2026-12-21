@@ -58,8 +58,8 @@ export function StorageStep() {
         <span className="kicker">Step 2 — Storage device</span>
         <h1 className="stage__title">Choose where to write</h1>
         <p className="stage__lede">
-          Select the SD card or USB drive to flash. Internal and system disks are hidden for
-          safety. The card is detected automatically — insert it now if you haven’t.
+          Insert a 16 GB or larger SD card or USB drive. Check its name and capacity below.
+          Internal and system disks are hidden for safety.
         </p>
       </div>
 

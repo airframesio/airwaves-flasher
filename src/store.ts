@@ -187,6 +187,9 @@ export const useFlasher = create<FlasherState>((set, get) => ({
         set((st) => ({ flashWarning: p.warning!, logs: [...st.logs.slice(-400), `Warning: ${p.warning}`] }));
       }
       if (p.phase === 'done') set({ step: 'done' });
+      if (p.phase === 'cancelled') {
+        set({ flashError: 'The operation was cancelled. If writing had started, flash the drive again before using it.', step: 'done' });
+      }
       if (p.phase === 'error') set({ flashError: p.message, step: 'done' });
     });
     unsubLog = api.onLog((line) =>
