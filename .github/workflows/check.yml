@@ -62,9 +62,12 @@ jobs:
         run: |
           set -euo pipefail
           target="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo build --release --locked -p awflash-helper
+          # Tauri stages the writer by name. Keep its Cargo products out of
+          # the app's build tree so the staging path cannot be a Cargo directory.
+          writer_dir="$RUNNER_TEMP/writer-target"
+          cargo build --release --locked -p awflash-helper --target-dir "$writer_dir"
           mkdir -p src-tauri/binaries
-          cp target/release/awflash-helper "src-tauri/binaries/awflash-helper-$target"
+          cp "$writer_dir/release/awflash-helper" "src-tauri/binaries/awflash-helper-$target"
           pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json
           app="target/release/bundle/macos/Airwaves OS Flasher.app/Contents/MacOS"
           main="$(plutil -extract CFBundleExecutable raw -o - "$app/../Info.plist")"

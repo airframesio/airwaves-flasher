@@ -45,7 +45,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: pnpm }
+        with: { node-version: 22, cache: pnpm }
 
       - run: pnpm install --frozen-lockfile
 
@@ -54,9 +54,11 @@ jobs:
       - name: Build + stage helper sidecar
         shell: bash
         run: |
-          cargo build --locked --release -p awflash-helper --target ${{ matrix.target }}
+          # Isolate the helper's Cargo output from Tauri sidecar staging.
+          writer_dir="$RUNNER_TEMP/writer-target"
+          cargo build --locked --release --target-dir "$writer_dir" -p awflash-helper --target ${{ matrix.target }}
           mkdir -p src-tauri/binaries
-          BIN=target/${{ matrix.target }}/release/awflash-helper
+          BIN="$writer_dir/${{ matrix.target }}/release/awflash-helper"
           EXT=""; [ "${{ matrix.os }}" = "windows-latest" ] && EXT=".exe"
           cp "${BIN}${EXT}" "src-tauri/binaries/awflash-helper-${{ matrix.target }}${EXT}"
 
