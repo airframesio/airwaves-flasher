@@ -12,7 +12,7 @@ const META: Record<string, { n: number; label: string; sub: string }> = {
 };
 
 export function StepRail() {
-  const { step, source, drive, goto } = useFlasher();
+  const { step, source, drive, goto, flashError } = useFlasher();
   const curIdx = step === 'done' ? 3 : ORDER.indexOf(step);
   const busy = step === 'flash' || step === 'done';
 
@@ -33,7 +33,7 @@ export function StepRail() {
     <aside className="rail">
       <ol className="rail__steps">
         {ORDER.map((s, i) => {
-          const done = step === 'done' || i < curIdx;
+          const done = (step === 'done' && !flashError) || i < curIdx;
           const active = i === curIdx && step !== 'done';
           const clickable = !busy && i < curIdx;
           return (

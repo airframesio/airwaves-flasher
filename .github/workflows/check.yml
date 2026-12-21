@@ -18,6 +18,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: node scripts/check-wizard.mjs
+        env:
+          CAPTURE_WIZARD: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wizard-preview
+          path: wizard/
+          retention-days: 2
       - run: cargo test --locked -p awflash-core
       - run: |
           sudo apt-get update

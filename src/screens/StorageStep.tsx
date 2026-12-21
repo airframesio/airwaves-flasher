@@ -50,7 +50,8 @@ export function StorageStep() {
       // A second device can reuse the path of a previously selected drive.
       const sel = useFlasher.getState().drive;
       if (sel && !list.some((d) =>
-        d.id === sel.id && d.device === sel.device && d.description === sel.description &&
+        d.id === sel.id && d.device === sel.device && d.rawDevice === sel.rawDevice &&
+        d.busType === sel.busType && d.description === sel.description &&
         d.sizeBytes === sel.sizeBytes && !driveWarning(d, minBytes)
       )) chooseDrive(null);
     } catch (e) {

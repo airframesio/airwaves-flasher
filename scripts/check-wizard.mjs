@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 1040, height: 720 }, reducedMotion: 'reduce' });
+  const page = await browser.newPage({ viewport: { width: 1120, height: 780 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/*', (route) => {
@@ -20,13 +20,27 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
   const see = (text) => page.getByText(text).first().waitFor({ state: 'visible', timeout: 25000 });
 
+  // Capture only the mock bundle. Keep native filenames and credentials out.
+  const capture = async (name) => {
+    if (!process.env.CAPTURE_WIZARD) return;
+    await page.evaluate(() => document.fonts.ready);
+    for (const theme of ['dark', 'light']) {
+      await page.screenshot({ path: 'wizard/' + theme + '/' + name + '.png', animations: 'disabled' });
+      await page.getByTitle(theme === 'dark' ? 'Light mode' : 'Dark mode').click();
+    }
+  };
+
   await see('Ready to flash');
+  await capture('choose-image');
   await button(/Raspberry Pi 3 \/ 4/).first().click();
   await button('Next').click();
+  await see('SanDisk Extreme');
+  await capture('choose-storage');
   await button(/SanDisk/).click();
   await button('Next').click();
   await see('Pre-configure the device');
   await page.getByRole('switch').first().click();
+  await capture('customize');
   await button('Back').click();
   await button('Back').click();
 
@@ -34,6 +48,7 @@ try {
   assert(await button('Next').isDisabled());
   await button('Choose image file').click();
   await see('Change file');
+  await capture('custom-image');
   const hash = page.getByLabel('File SHA-256');
   await hash.fill('wrong checksum');
   assert(await button('Next').isDisabled());
@@ -45,11 +60,14 @@ try {
   await button(/SanDisk/).click();
   await button('Next').click();
   await see('Check the image and drive');
+  await capture('review');
   await button('Write custom image').click();
   await see('Erase and write?');
   assert((await page.locator('.modal').innerText()).includes('receiver-backup.img.xz'));
   await button('Erase & write').click();
   await see('Checking image integrity and expanded size');
+  await see('Writing image to device');
+  await capture('writing');
   await see('Image written');
   assert.equal(await button('Find my receiver').count(), 0);
 
@@ -66,6 +84,17 @@ try {
   await button('Erase & write').click();
   await page.locator('.flash').getByRole('button', { name: 'Cancel' }).click();
   await see('Flash cancelled');
+  await button('Flash another').click();
+  await button(/Raspberry Pi 3 \/ 4/).first().click();
+  await button('Next').click();
+  await button(/SanDisk/).click();
+  await button('Next').click();
+  await button('Write Airwaves OS').click();
+  await button('Erase & write').click();
+  await see('Downloading image');
+  await see('Ready to boot');
+  await capture('done');
+  assert.equal(await button('Find my receiver').count(), 1);
   assert.deepEqual(errors, []);
   console.log('Release, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');
 } finally {
