@@ -194,6 +194,7 @@ fn downloaded_release_keeps_both_digests_and_minimum_storage() {
     let path = dir.path().join("release.gz").to_string_lossy().to_string();
     let source = |i: &CatalogImage| ImageSource::Downloaded {
         path: path.clone(),
+        proof: None,
         image: i.clone(),
     };
     req.source = source(&image);

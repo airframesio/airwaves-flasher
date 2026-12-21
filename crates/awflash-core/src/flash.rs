@@ -113,6 +113,10 @@ fn run(req: &FlashRequest, emit: &mut Emit, cancel: &Cancel, dry: bool) -> Resul
                 Err(e) => return Err(e),
             }
             flush(&dev, dry)?;
+            if config_warning.is_none() {
+                device::drop_cache(&dev);
+                provision::verify_awcfg(&mut dev, req.device.size_bytes, &req.customization)?;
+            }
         }
     } else {
         drop(output);
@@ -231,29 +235,94 @@ pub fn download(
     emit: &mut Emit,
     cancel: &Cancel,
 ) -> Result<()> {
-    emit(FlashProgress::new(
-        FlashPhase::Downloading,
-        "Downloading image…",
-    ));
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!("airwaves-os-flasher/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(FlashError::from)?;
-    let mut resp = client.get(url).send().map_err(FlashError::from)?;
-    if !resp.status().is_success() {
-        return Err(FlashError::Download(format!("HTTP {}", resp.status())));
-    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .read(true)
+        .write(true)
+        .open(dest)?;
+    download_into(url, &mut file, expected_total, expected_sha, emit, cancel)
+}
+
+/// Resume only a privately staged prefix of an image with a known digest.
+/// An origin that ignores Range returns 200 and replaces the entire prefix.
+pub fn download_into(
+    url: &str,
+    file: &mut File,
+    expected_total: u64,
+    expected_sha: Option<&str>,
+    emit: &mut Emit,
+    cancel: &Cancel,
+) -> Result<()> {
+    check_cancel(cancel)?;
     if expected_sha.is_none() && expected_total == 0 {
         return Err(FlashError::Download(
             "catalog image has no checksum or download size".into(),
         ));
     }
-    let response_size = resp.content_length();
+    let mut got = file.metadata()?.len();
+    if expected_sha.is_none() || got >= expected_total {
+        got = 0;
+    }
+    emit(FlashProgress::new(
+        FlashPhase::Downloading,
+        if got > 0 {
+            "Resuming download…"
+        } else {
+            "Downloading image…"
+        },
+    ));
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("airwaves-os-flasher/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(7200))
+        .build()?;
+    let mut request = client.get(url);
+    if got > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={got}-"));
+    }
+    let mut resp = request.send()?;
+    if got > 0 && resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        got = 0;
+        resp = client.get(url).send()?;
+    }
+    match resp.status().as_u16() {
+        200 => {
+            got = 0;
+            file.set_len(0)?;
+        }
+        206 if got > 0 => {
+            let range = format!("bytes {got}-{}/{expected_total}", expected_total - 1);
+            if resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|h| h.to_str().ok())
+                != Some(range.as_str())
+            {
+                // Do not preserve an unusable prefix for the next attempt.
+                file.set_len(0)?;
+                return Err(FlashError::Download("Invalid resume range".into()));
+            }
+        }
+        status => return Err(FlashError::Download(format!("HTTP {status}"))),
+    }
+    let response_size = if got > 0 {
+        Some(expected_total)
+    } else {
+        resp.content_length()
+    };
     let total = response_size.unwrap_or(expected_total);
-    let mut file = File::create(dest).map_err(|e| FlashError::Download(e.to_string()))?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1024 * 256];
-    let mut got: u64 = 0;
+    let mut buf = vec![0u8; 256 * 1024];
+    file.rewind()?;
+    let mut left = got;
+    while left > 0 {
+        check_cancel(cancel)?;
+        let n = left.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..n])?;
+        hasher.update(&buf[..n]);
+        left -= n as u64;
+    }
     let mut rate = Rate::new();
     let phase_start = Instant::now();
     let mut last = Instant::now();
@@ -291,6 +360,7 @@ pub fn download(
     if let Some(want) = expected_sha {
         let have = to_hex(&hasher.finalize());
         if !want.eq_ignore_ascii_case(&have) {
+            file.set_len(0)?;
             return Err(FlashError::Download(
                 "downloaded image checksum mismatch (corrupt download)".into(),
             ));

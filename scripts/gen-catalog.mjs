@@ -153,10 +153,13 @@ devices.sort((a, b) => a.name.localeCompare(b.name));
 
 // Keep a small browser demo. Never construct download URLs or invent releases.
 const published = JSON.parse(readFileSync(process.argv[3] || example, 'utf8'));
+const live = published.devices.find(d => d.id === 'liveusb-x86');
+if (live && !devices.some(d => d.id === live.id)) devices.push(live);
 const images = [];
 const counts = new Map();
 for (const image of published.images) {
-  if (!Object.hasOwn(OVERRIDES, image.device)) continue;
+  if (!Object.hasOwn(OVERRIDES, image.device) && image.device !== live?.id) continue;
+  if (image.osVersion.localeCompare('1.0.41', 'en', {numeric: true}) < 0) continue;
   const key = image.device + '/' + image.channel;
   const count = counts.get(key) || 0;
   if (count >= 2) continue;

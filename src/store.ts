@@ -36,6 +36,7 @@ function loadSettings(): AppSettings {
     verifyAfterWrite: true,
     ejectWhenDone: true,
     cacheHours: 3,
+    checkUpdates: true,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

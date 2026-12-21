@@ -32,18 +32,48 @@ fn helper_path() -> Result<PathBuf, String> {
 }
 
 // A catalog URL is never a filesystem path. Cache only by validated digest.
+fn cache_path(app: &AppHandle, image: &CatalogImage, cache_seconds: u64) -> Option<PathBuf> {
+    let key = image.download_sha256.as_deref().filter(|sha|
+        cache_seconds > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    Some(app.path().app_cache_dir().ok()?.join("images").join(key.to_ascii_lowercase()))
+}
+
+fn resolve_manifest(
+    app: &AppHandle, image: &CatalogImage, cache_seconds: u64,
+) -> awflash_core::Result<Option<awflash_core::manifest::SignedManifest>> {
+    use awflash_core::manifest;
+    let entry = cache_path(app, image, cache_seconds);
+    if let Some(path) = &entry {
+        let proof = path.with_extension("manifest");
+        if is_fresh(path, cache_seconds) && is_fresh(&proof, cache_seconds) {
+            if let Some(cached) = manifest::read_cached(image, &proof) {
+                return Ok(Some(cached));
+            }
+        }
+    }
+    let proof = manifest::fetch(image)?;
+    if let (Some(path), Some(signed)) = (entry, &proof) {
+        // A read-only cache must not block a verified online flash.
+        let dir = path.parent().expect("image cache directory");
+        if let Ok(mut tmp) = fs::create_dir_all(dir).and_then(|_| tempfile::NamedTempFile::new_in(dir)) {
+            if serde_json::to_writer(tmp.as_file_mut(), signed).is_ok() {
+                let _ = tmp.persist(path.with_extension("manifest"));
+            }
+        }
+    }
+    Ok(proof)
+}
+
 fn resolve_download(
     app: &AppHandle, image: &CatalogImage, cache_seconds: u64, run: &Path,
     last: &mut Option<FlashPhase>, cancel: &Cancel,
 ) -> awflash_core::Result<String> {
-    let cache_key = image.download_sha256.as_deref().filter(|sha|
-        cache_seconds > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()));
     let mut dest = run.join("download");
-    if let (Some(key), Ok(cache)) = (cache_key, app.path().app_cache_dir()) {
-        let dir = cache.join("images");
-        if fs::create_dir_all(&dir).is_ok() {
-            cleanup_cache(&dir, cache_seconds);
-            dest = dir.join(key.to_ascii_lowercase());
+    if let (Some(key), Some(path)) = (&image.download_sha256, cache_path(app, image, cache_seconds)) {
+        let dir = path.parent().expect("image cache directory");
+        if fs::create_dir_all(dir).is_ok() {
+            cleanup_cache(dir, cache_seconds);
+            dest = path;
             if is_fresh(&dest, cache_seconds) {
                 emit(app, last, FlashProgress::new(FlashPhase::Downloading, "Checking cached image…"));
                 if let Ok(file) = fs::File::open(&dest) {
@@ -55,12 +85,35 @@ fn resolve_download(
         }
     }
     if awflash_core::progress::is_cancelled(cancel) { return Err(awflash_core::FlashError::Cancelled); }
-    let partial = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(run))?;
-    flash::download(
-        &image.url, &partial.path().to_string_lossy(), image.download_size,
+    let mut partial = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(run))?;
+    let resume = dest.with_extension("part");
+    let cacheable = dest.parent() != Some(run) && image.download_size > 0;
+    if cacheable && is_fresh(&resume, cache_seconds) {
+        if let Ok(meta) = fs::symlink_metadata(&resume) {
+            if meta.is_file() && meta.len() < image.download_size {
+                // Never open an existing cache entry for writing.
+                let mut prefix = fs::File::open(&resume)?.take(meta.len());
+                std::io::copy(&mut prefix, partial.as_file_mut())?;
+            }
+        }
+    }
+    let result = flash::download_into(
+        &image.url, partial.as_file_mut(), image.download_size,
         image.download_sha256.as_deref(), &mut |p| emit(app, last, p), cancel,
-    )?;
+    );
+    if let Err(error) = result {
+        if cacheable {
+            let len = partial.as_file().metadata()?.len();
+            if len > 0 && len < image.download_size {
+                let _ = partial.persist(&resume);
+            } else {
+                let _ = fs::remove_file(&resume);
+            }
+        }
+        return Err(error);
+    }
     partial.persist(&dest).map_err(|e| e.error)?;
+    if cacheable { let _ = fs::remove_file(&resume); }
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -136,8 +189,13 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     let rdir = private.path();
     let mut local_req = req;
     if let ImageSource::Catalog { image } = &local_req.source {
-        match resolve_download(&app, image, local_req.cache_seconds, rdir, &mut last, &cancel) {
-            Ok(path) => local_req.source = ImageSource::Downloaded { path, image: image.clone() },
+        emit(&app, &mut last, FlashProgress::new(FlashPhase::Preparing, "Checking release manifest…"));
+        let resolved = resolve_manifest(&app, image, local_req.cache_seconds).and_then(|proof| {
+            resolve_download(&app, image, local_req.cache_seconds, rdir, &mut last, &cancel)
+                .map(|path| ImageSource::Downloaded { path, image: image.clone(), proof })
+        });
+        match resolved {
+            Ok(source) => local_req.source = source,
             Err(e) => {
                 finish_error(&app, &mut last, e);
                 reset_state(&app);

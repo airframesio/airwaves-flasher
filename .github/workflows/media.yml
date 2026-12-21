@@ -1,0 +1,23 @@
+name: Published media
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/check-release.py
+      - .github/workflows/media.yml
+permissions:
+  contents: read
+
+jobs:
+  file-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the writer
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+        run: cargo build --locked --release -p awflash-helper
+      - name: Write, verify and inspect the Pi, x86 and Live USB images using files
+        run: python3 -u scripts/check-release.py target/release/awflash-helper --board all

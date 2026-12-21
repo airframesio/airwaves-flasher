@@ -9,6 +9,7 @@ import {
   isValidSshKey,
   timezones,
 } from '../lib/format';
+import { Profiles } from '../components/Profiles';
 import { Select } from '../components/Select';
 
 const CHANNELS: Channel[] = ['stable', 'beta', 'dev'];
@@ -41,7 +42,7 @@ export function CustomizeStep() {
   const c = customization;
   const tzList = useMemo(() => timezones(), []);
   const [detected, setDetected] = useState<string[]>([]);
-  const [manual, setManual] = useState('');
+  const [manual, setManual] = useState(() => c.sshKeys.join('\n'));
 
   // sensible defaults the first time the step is opened
   useEffect(() => {
@@ -96,6 +97,7 @@ export function CustomizeStep() {
 
       {c.enabled && (
         <div className="subform">
+          <Profiles onApply={keys => { setManual(keys.join('\n')); setPickedDetected(new Set()); }} />
           {/* hostname */}
           <div className="field">
             <label className="field__label" htmlFor="hostname">

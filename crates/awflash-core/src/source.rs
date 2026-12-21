@@ -49,8 +49,12 @@ impl Source {
         let mut temp = None;
         let (path, catalog, local) = match source {
             ImageSource::Local { file } => (file.path.as_str(), None, Some(file)),
-            ImageSource::Downloaded { path, image } => (path.as_str(), Some(image), None),
+            ImageSource::Downloaded { path, image, proof } => {
+                crate::manifest::verify(image,proof.as_ref())?;
+                (path.as_str(), Some(image), None)
+            },
             ImageSource::Catalog { image } => {
+                crate::manifest::fetch(image)?;
                 let tmp = temp.insert(tempfile::NamedTempFile::new()?);
                 let path = tmp
                     .path()

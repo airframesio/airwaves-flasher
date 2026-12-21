@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - run: python3 scripts/check-signing.py
       - run: pnpm build
       - run: node scripts/check-wizard.mjs
         env:
@@ -30,6 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
       - run: cargo check --workspace --locked
+      - run: cargo test --locked -p airwaves-flasher --lib
 
   windows:
     runs-on: windows-latest
@@ -46,7 +48,7 @@ jobs:
       - run: cargo check --workspace --locked
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -71,6 +73,7 @@ jobs:
           pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json
           app="target/release/bundle/macos/Airwaves OS Flasher.app/Contents/MacOS"
           main="$(plutil -extract CFBundleExecutable raw -o - "$app/../Info.plist")"
+          plutil -extract NSLocalNetworkUsageDescription raw -o - "$app/../Info.plist" | grep -q 'Airwaves OS'
           test -x "$app/$main"
           test -x "$app/awflash-helper"
           work="$(mktemp -d)"

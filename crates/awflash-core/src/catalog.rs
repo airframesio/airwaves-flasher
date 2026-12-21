@@ -62,15 +62,22 @@ fn catalog_url(input: &str) -> &str {
 /// Custom catalogs remain authoritative. Only enrich the default catalog.
 pub async fn fetch_catalog(url: &str) -> Result<Catalog> {
     let url = catalog_url(url);
-    let remote = fetch_catalog_json(url).await;
+    let mut remote = fetch_catalog_json(url).await;
     if url != DEFAULT_CATALOG && remote.is_ok() {
         return remote;
     }
-    match (remote, fetch_from_github().await) {
+    let github = fetch_from_github().await.and_then(|releases| {
+        if let Ok(cat) = &mut remote {
+            exclude_incomplete(cat, &releases);
+        }
+        from_releases(releases)
+    });
+    match (remote, github) {
         (Ok(mut cat), Ok(github)) => {
             merge_published(&mut cat, github);
             Ok(cat)
         }
+        (Ok(cat), Err(err)) if cat.images.is_empty() => Err(err),
         (Ok(mut cat), Err(_)) => {
             cat.source = Some("catalog-only".into());
             Ok(cat)
@@ -120,6 +127,12 @@ async fn fetch_catalog_json(url: &str) -> Result<Catalog> {
 }
 
 fn validate_inventory(mut cat: Catalog, url: &str) -> Result<Catalog> {
+    if url == DEFAULT_CATALOG {
+        cat.images.retain(|image| {
+            image.url.starts_with(crate::manifest::PREFIX)
+                && version(&image.os_version).is_some_and(|v| v >= (1, 0, 41))
+        });
+    }
     prune(&mut cat);
     // A reachable custom feed can deliberately offer zero compatible images.
     // Do not silently replace that inventory with another publisher's releases.
@@ -154,7 +167,34 @@ struct GhAsset {
     digest: Option<String>,
 }
 
-async fn fetch_from_github() -> Result<Catalog> {
+fn has_signing_assets(rel: &GhRelease) -> bool {
+    ["SHA256SUMS", "SHA256SUMS.minisig"].iter().all(|required| {
+        rel.assets
+            .iter()
+            .any(|a| a.name == *required && a.state == "uploaded" && a.size > 0)
+    })
+}
+
+// The API lists only recent tags. Absence from this page says nothing about
+// older catalog entries. An observed tag missing its signing assets does.
+fn exclude_incomplete(cat: &mut Catalog, releases: &[GhRelease]) {
+    let incomplete: std::collections::HashSet<&str> = releases
+        .iter()
+        .filter(|rel| !has_signing_assets(rel))
+        .map(|rel| rel.tag_name.as_str())
+        .collect();
+    cat.images.retain(|image| {
+        !image
+            .url
+            .strip_prefix(crate::manifest::PREFIX)
+            .and_then(|url| url.split_once('/'))
+            .is_some_and(|(tag, _)| incomplete.contains(tag))
+    });
+    prune(cat);
+    mark_latest(&mut cat.images);
+}
+
+async fn fetch_from_github() -> Result<Vec<GhRelease>> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=50");
     let resp = client()
         .get(&url)
@@ -172,7 +212,7 @@ async fn fetch_from_github() -> Result<Catalog> {
         .await
         .map_err(|e| FlashError::Download(format!("invalid GitHub JSON: {e}")))?;
 
-    from_releases(releases)
+    Ok(releases)
 }
 
 fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
@@ -190,7 +230,13 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
         } else {
             (tag, if rel.prerelease { "beta" } else { "stable" })
         };
-        if !version_supported(os_version, channel) {
+        if !version_supported(os_version, channel) || version(os_version) < Some((1, 0, 41)) {
+            continue;
+        }
+
+        // Releases may be visible before their signing step has finished.
+        // Never offer an image we already know cannot be authenticated.
+        if !has_signing_assets(&rel) {
             continue;
         }
 
@@ -198,6 +244,9 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
             let Some((slug, ext)) = parse_image_asset(&asset.name, os_version) else {
                 continue;
             };
+            if !matches_channel(&asset.name, os_version, channel) {
+                continue;
+            }
             let Some(digest) = asset
                 .digest
                 .as_deref()
@@ -209,10 +258,11 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
                 || asset.size == 0
                 || digest.len() != 64
                 || !digest.bytes().all(|c| c.is_ascii_hexdigit())
-                || !asset.browser_download_url.starts_with(&format!(
-                    "https://github.com/{GITHUB_REPO}/releases/download/{}/",
-                    rel.tag_name
-                ))
+                || asset.browser_download_url
+                    != format!(
+                        "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
+                        rel.tag_name, asset.name
+                    )
             {
                 continue;
             }
@@ -223,6 +273,7 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
             if !devices.iter().any(|d: &CatalogDevice| d.id == slug) {
                 devices.push(make_device(&slug));
             }
+            let live = slug == "liveusb-x86";
             images.push(CatalogImage {
                 id,
                 name: format!("Airwaves OS {os_version} ({slug})"),
@@ -240,7 +291,11 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
                 download_sha256: Some(digest.to_owned()),
                 sha256: None,
                 // Account for the usable capacity of nominal 16 GB media.
-                min_storage_bytes: Some(14 * 1024 * 1024 * 1024),
+                min_storage_bytes: Some(if live {
+                    asset.size
+                } else {
+                    14 * 1024 * 1024 * 1024
+                }),
                 latest: None,
             });
         }
@@ -268,9 +323,32 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
     })
 }
 
+pub(crate) fn matches_channel(name: &str, version: &str, channel: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("airwaves_os_")
+        .or_else(|| lower.strip_prefix("airwaves-os-"))
+    else {
+        return false;
+    };
+    let build = rest
+        .strip_prefix("liveusb_")
+        .unwrap_or(rest)
+        .split('_')
+        .next()
+        .unwrap_or("");
+    match build
+        .strip_prefix(version)
+        .and_then(|tail| tail.strip_prefix('-'))
+    {
+        Some(suffix @ ("beta" | "dev")) => suffix == channel,
+        _ => true,
+    }
+}
+
 /// Current Armbian names carry the version (optionally a build hash), then
 /// the board ID. Never present the separate LiveUSB installer as a board.
-fn parse_image_asset(name: &str, version: &str) -> Option<(String, Compression)> {
+pub(crate) fn parse_image_asset(name: &str, version: &str) -> Option<(String, Compression)> {
     let lower = name.to_ascii_lowercase();
     let compression = Compression::from_name(&lower);
     if compression == Compression::None {
@@ -280,6 +358,18 @@ fn parse_image_asset(name: &str, version: &str) -> Option<(String, Compression)>
     let rest = stem
         .strip_prefix("airwaves_os_")
         .or_else(|| stem.strip_prefix("airwaves-os-"))?;
+    if let Some(live) = rest.strip_prefix("liveusb_") {
+        let (build, flavor) = live.split_once("_x86_uefi_")?;
+        let (base, suffix) = build.split_once('-').unwrap_or((build, "release"));
+        return (base == version
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !flavor.is_empty()
+            && flavor
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then_some(("liveusb-x86".into(), compression));
+    }
     let board = if let Some((build, fields)) = rest.split_once('_') {
         let base = build.split_once('-').map_or(build, |(v, _)| v);
         if base != version {
@@ -328,6 +418,13 @@ fn make_device(slug: &str) -> CatalogDevice {
             "Raspberry Pi",
             "64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.",
         ),
+        "liveusb-x86" => (
+            "Live USB installer (x86 UEFI)",
+            "x86",
+            "amd64",
+            "PC / x86",
+            "Boot from USB to try Airwaves OS or start the interactive installer.",
+        ),
         "uefi-x86" => (
             "PC / Mini-PC (x86 UEFI)",
             "x86",
@@ -367,20 +464,63 @@ mod tests {
             prerelease: false,
             published_at: Some("2026-12-20T00:00:00Z".into()),
             html_url: format!("https://github.com/{GITHUB_REPO}/releases/tag/{tag}"),
-            assets: vec![GhAsset {
-                name: name.into(),
-                browser_download_url: format!(
-                    "https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}"
-                ),
-                size: 123,
-                state: "uploaded".into(),
-                digest: Some(format!("sha256:{}", "ab".repeat(32))),
-            }],
+            assets: [name, "SHA256SUMS", "SHA256SUMS.minisig"]
+                .into_iter()
+                .map(|name| GhAsset {
+                    name: name.into(),
+                    browser_download_url: format!(
+                        "https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}"
+                    ),
+                    size: 123,
+                    state: "uploaded".into(),
+                    digest: Some(format!("sha256:{}", "ab".repeat(32))),
+                })
+                .collect(),
         }
     }
 
     #[test]
-    fn current_assets_use_board_ids_and_exclude_live_media_and_update_archives() {
+    fn unsigned_release_does_not_hide_last_signed_build() {
+        let mut next = release("v1.0.80", "Airwaves_OS_1.0.80_Rpi4b_noble.img.xz");
+        next.assets.pop();
+        let signed = release("v1.0.79", "Airwaves_OS_1.0.79_Rpi4b_noble.img.xz");
+        let cat = from_releases(vec![next, signed]).unwrap();
+        assert_eq!(cat.images.len(), 1);
+        assert_eq!(cat.images[0].os_version, "1.0.79");
+    }
+
+    #[test]
+    fn drop_only_observed_incomplete_tags_from_json_feed() {
+        let recent = || release("v1.0.80", "Airwaves_OS_1.0.80_Rpi4b_noble.img.xz");
+        let mut json = from_releases(vec![
+            recent(),
+            release("v1.0.79", "Airwaves_OS_1.0.79_Rpi4b_noble.img.xz"),
+        ])
+        .unwrap();
+        exclude_incomplete(&mut json, &[]);
+        assert_eq!(json.images.len(), 2);
+        let mut unsigned = recent();
+        unsigned.assets.pop();
+        exclude_incomplete(&mut json, &[unsigned]);
+        assert_eq!(json.images.len(), 1);
+        assert_eq!(json.images[0].os_version, "1.0.79");
+        assert_eq!(json.images[0].latest, Some(true));
+    }
+
+    #[test]
+    fn live_usb_build_variants() {
+        let beta = "Airwaves_OS_LiveUSB_1.0.80-beta_x86_UEFI_trixie.img.xz";
+        assert!(!matches_channel(beta, "1.0.80", "stable"));
+        assert!(matches_channel(beta, "1.0.80", "beta"));
+        for suffix in ["", "-beta", "-dev", "-d9ab176"] {
+            let name = format!("Airwaves_OS_LiveUSB_1.0.80{suffix}_x86_UEFI_trixie.img.xz");
+            assert_eq!(parse_image_asset(&name, "1.0.80").unwrap().0, "liveusb-x86");
+            assert!(parse_image_asset(&name, "1.0.79").is_none());
+        }
+    }
+
+    #[test]
+    fn separate_live_usb_and_skip_unsigned_legacy_and_update_archives() {
         let cat = from_releases(vec![
             release("v1.0.79", "airwaves-manager-arm64.tar"),
             release(
@@ -405,7 +545,11 @@ mod tests {
         assert_eq!(cat.images[0].id, "uefi-x86-stable-1.0.77");
         assert_eq!(cat.images[1].id, "rpi4b-stable-1.0.77");
         assert_eq!(cat.devices[1].name, "Raspberry Pi 3 / 4");
-        assert_eq!(cat.images[2].id, "rock-5b-plus-dev-1.0.38");
+        assert_eq!(cat.images[2].id, "liveusb-x86-stable-1.0.77");
+        assert_eq!(
+            cat.images[2].min_storage_bytes,
+            Some(cat.images[2].download_size)
+        );
         assert_eq!(cat.images[0].download_sha256, Some("ab".repeat(32)));
         assert!(cat.images[0].sha256.is_none());
     }
@@ -471,9 +615,11 @@ mod tests {
         let mut feed = from_releases(vec![release(
             "v1.0.77",
             "Airwaves_OS_1.0.77_Rpi4b_noble.img.xz",
-        )]).unwrap();
+        )])
+        .unwrap();
         feed.images[0].os_version = "1.0.1".into();
-        let custom = validate_inventory(feed.clone(), "https://example.invalid/catalog.json").unwrap();
+        let custom =
+            validate_inventory(feed.clone(), "https://example.invalid/catalog.json").unwrap();
         assert!(custom.images.is_empty() && custom.devices.is_empty());
         assert!(validate_inventory(feed, DEFAULT_CATALOG).is_err());
     }
