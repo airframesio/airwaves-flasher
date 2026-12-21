@@ -50,8 +50,18 @@ fn client() -> reqwest::Client {
         .expect("reqwest client")
 }
 
+fn catalog_url(input: &str) -> &str {
+    let trimmed = input.trim();
+    if trimmed.trim_end_matches('/') == DEFAULT_CATALOG {
+        DEFAULT_CATALOG
+    } else {
+        trimmed
+    }
+}
+
 /// Custom catalogs remain authoritative. Only enrich the default catalog.
 pub async fn fetch_catalog(url: &str) -> Result<Catalog> {
+    let url = catalog_url(url);
     let remote = fetch_catalog_json(url).await;
     if url != DEFAULT_CATALOG && remote.is_ok() {
         return remote;
@@ -83,8 +93,11 @@ fn merge_published(cat: &mut Catalog, github: Catalog) {
             i.device == img.device && i.channel == img.channel && i.os_version == img.os_version
         }) {
             // A digest identifies bytes at this URL, not every build of a version.
-            if existing.url == img.url && existing.download_sha256.is_none() {
-                existing.download_sha256 = img.download_sha256;
+            if existing.url == img.url {
+                existing.download_size = img.download_size;
+                if existing.download_sha256.is_none() {
+                    existing.download_sha256 = img.download_sha256;
+                }
             }
         } else {
             cat.images.push(img);
@@ -408,6 +421,20 @@ mod tests {
     }
 
     #[test]
+    fn normalize_official_url_without_rewriting_custom_paths() {
+        assert_eq!(
+            catalog_url(&format!("  {DEFAULT_CATALOG}/  ")),
+            DEFAULT_CATALOG
+        );
+        assert_eq!(
+            catalog_url(" https://example.org/catalog/ "),
+            "https://example.org/catalog/"
+        );
+        let custom = format!("{DEFAULT_CATALOG}?channel=beta");
+        assert_eq!(catalog_url(&custom), custom);
+    }
+
+    #[test]
     fn merge_only_backfills_a_digest_for_the_same_url() {
         let github = from_releases(vec![release(
             "v1.0.77",
@@ -416,9 +443,11 @@ mod tests {
         .unwrap();
         let mut curated = github.clone();
         curated.images[0].download_sha256 = None;
+        curated.images[0].download_size = 100;
         curated.images[0].notes = Some("Board notes".into());
         merge_published(&mut curated, github.clone());
         assert_eq!(curated.images[0].download_sha256, Some("ab".repeat(32)));
+        assert_eq!(curated.images[0].download_size, 123);
         assert_eq!(curated.images[0].notes.as_deref(), Some("Board notes"));
 
         curated.images[0].download_sha256 = Some("cd".repeat(32));

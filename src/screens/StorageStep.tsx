@@ -37,9 +37,12 @@ export function StorageStep() {
     try {
       const list = await listDrives();
       setDrives(list);
-      // drop selection if the device went away
+      // A second device can reuse the path of a previously selected drive.
       const sel = useFlasher.getState().drive;
-      if (sel && !list.some((d) => d.id === sel.id)) chooseDrive(null);
+      if (sel && !list.some((d) =>
+        d.id === sel.id && d.device === sel.device && d.description === sel.description &&
+        d.sizeBytes === sel.sizeBytes && d.sizeBytes >= minBytes && !d.system && !d.readOnly
+      )) chooseDrive(null);
     } finally {
       setLoading(false);
     }

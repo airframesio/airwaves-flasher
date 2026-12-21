@@ -145,16 +145,26 @@ export const useFlasher = create<FlasherState>((set, get) => ({
 
   chooseImage: (image) => {
     // default the OTA update channel to match the image's channel
-    set((st) => ({
-      source: { kind: 'catalog', image },
-      drive: null,
-      customization: {
-        ...st.customization,
-        channel: st.source?.kind === 'catalog' && st.source.image.channel === image.channel
-          ? st.customization.channel || image.channel
-          : image.channel,
-      },
-    }));
+    set((st) => {
+      const previous = st.source?.kind === 'catalog' ? st.source.image : null;
+      // Keep the drive on a metadata-only refresh. Reconfirm it for new media.
+      const sameImage = previous && previous.id === image.id &&
+        previous.device === image.device && previous.channel === image.channel &&
+        previous.osVersion === image.osVersion && previous.url === image.url &&
+        previous.compression === image.compression && previous.downloadSha256 === image.downloadSha256 &&
+        previous.sha256 === image.sha256 && previous.minStorageBytes === image.minStorageBytes &&
+        previous.extractSize === image.extractSize;
+      return {
+        source: { kind: 'catalog', image },
+        drive: sameImage ? st.drive : null,
+        customization: {
+          ...st.customization,
+          channel: previous?.channel === image.channel
+            ? st.customization.channel || image.channel
+            : image.channel,
+        },
+      };
+    });
   },
 
   chooseLocal: (file) => set({ source: { kind: 'local', file }, drive: null }),

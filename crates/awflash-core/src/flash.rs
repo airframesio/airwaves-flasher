@@ -267,7 +267,10 @@ pub fn download(
     if !resp.status().is_success() {
         return Err(FlashError::Download(format!("HTTP {}", resp.status())));
     }
-    let total = resp.content_length().unwrap_or(expected_total);
+    // Catalog sizes can be estimates. Only the response length and the
+    // compressed digest are authoritative for this transfer.
+    let response_size = resp.content_length();
+    let total = response_size.unwrap_or(expected_total);
     let mut file = File::create(dest).map_err(|e| FlashError::Download(e.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1024 * 256];
@@ -294,7 +297,7 @@ pub fn download(
         }
     }
     file.sync_all()?;
-    if expected_total != 0 && got != expected_total {
+    if got == 0 || response_size.is_some_and(|size| size != got) {
         return Err(FlashError::Download("unexpected image download size".into()));
     }
 
