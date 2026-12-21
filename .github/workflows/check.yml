@@ -73,6 +73,7 @@ jobs:
           pnpm tauri build --bundles app --config src-tauri/tauri.release.conf.json
           app="target/release/bundle/macos/Airwaves OS Flasher.app/Contents/MacOS"
           main="$(plutil -extract CFBundleExecutable raw -o - "$app/../Info.plist")"
+          plutil -extract NSLocalNetworkUsageDescription raw -o - "$app/../Info.plist" | grep -q 'Airwaves OS'
           test -x "$app/$main"
           test -x "$app/awflash-helper"
           work="$(mktemp -d)"

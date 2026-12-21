@@ -200,6 +200,16 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
             continue;
         }
 
+        // Releases may be visible before their signing step has finished.
+        // Never offer an image we already know cannot be authenticated.
+        if !["SHA256SUMS", "SHA256SUMS.minisig"].iter().all(|required| {
+            rel.assets
+                .iter()
+                .any(|a| a.name == *required && a.state == "uploaded" && a.size > 0)
+        }) {
+            continue;
+        }
+
         for asset in rel.assets {
             let Some((slug, ext)) = parse_image_asset(&asset.name, os_version) else {
                 continue;
@@ -218,10 +228,11 @@ fn from_releases(releases: Vec<GhRelease>) -> Result<Catalog> {
                 || asset.size == 0
                 || digest.len() != 64
                 || !digest.bytes().all(|c| c.is_ascii_hexdigit())
-                || !asset.browser_download_url.starts_with(&format!(
-                    "https://github.com/{GITHUB_REPO}/releases/download/{}/",
-                    rel.tag_name
-                ))
+                || asset.browser_download_url
+                    != format!(
+                        "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
+                        rel.tag_name, asset.name
+                    )
             {
                 continue;
             }
@@ -423,16 +434,29 @@ mod tests {
             prerelease: false,
             published_at: Some("2026-12-20T00:00:00Z".into()),
             html_url: format!("https://github.com/{GITHUB_REPO}/releases/tag/{tag}"),
-            assets: vec![GhAsset {
-                name: name.into(),
-                browser_download_url: format!(
-                    "https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}"
-                ),
-                size: 123,
-                state: "uploaded".into(),
-                digest: Some(format!("sha256:{}", "ab".repeat(32))),
-            }],
+            assets: [name, "SHA256SUMS", "SHA256SUMS.minisig"]
+                .into_iter()
+                .map(|name| GhAsset {
+                    name: name.into(),
+                    browser_download_url: format!(
+                        "https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}"
+                    ),
+                    size: 123,
+                    state: "uploaded".into(),
+                    digest: Some(format!("sha256:{}", "ab".repeat(32))),
+                })
+                .collect(),
         }
+    }
+
+    #[test]
+    fn unsigned_release_does_not_hide_last_signed_build() {
+        let mut next = release("v1.0.80", "Airwaves_OS_1.0.80_Rpi4b_noble.img.xz");
+        next.assets.pop();
+        let signed = release("v1.0.79", "Airwaves_OS_1.0.79_Rpi4b_noble.img.xz");
+        let cat = from_releases(vec![next, signed]).unwrap();
+        assert_eq!(cat.images.len(), 1);
+        assert_eq!(cat.images[0].os_version, "1.0.79");
     }
 
     #[test]
