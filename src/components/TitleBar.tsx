@@ -7,6 +7,7 @@ export function TitleBar({ onSettings }: { onSettings: () => void }) {
   const theme = useFlasher((s) => s.settings.theme);
   const updateSettings = useFlasher((s) => s.updateSettings);
   const loadCatalog = useFlasher((s) => s.loadCatalog);
+  const canRefresh = useFlasher((s) => s.step === 'image' && !s.catalogLoading);
   const isMac = platform === 'macos';
 
   return (
@@ -24,6 +25,7 @@ export function TitleBar({ onSettings }: { onSettings: () => void }) {
         <button
           className="iconbtn"
           title="Refresh catalog"
+          disabled={!canRefresh}
           onClick={() => loadCatalog(true)}
         >
           <RefreshCw size={15} />

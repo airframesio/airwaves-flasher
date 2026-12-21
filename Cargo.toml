@@ -14,7 +14,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["Airframes <hello@airframes.io>"]
-repository = "https://github.com/airframesio/airwaves-os-flasher"
+repository = "https://github.com/airframesio/airwaves-flasher"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

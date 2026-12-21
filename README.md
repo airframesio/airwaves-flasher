@@ -1,10 +1,12 @@
 # Airwaves OS Flasher
 
-An attractive, cross-platform desktop app that writes **Airwaves OS** — the
+A cross-platform desktop app that writes **Airwaves OS** — the
 [Airframes](https://airframes.io) aviation-data feeder OS — to SD cards and USB
 drives, and pre-configures a device for headless first boot. Built with
 **Tauri 2 + Rust + React**. Original code, architecturally inspired by
 rpi-imager / balenaEtcher / caligula.
+
+See [Airwaves Flasher](https://flasher.airwavesos.com/) for installer availability and the [manual installation guide](https://docs.airframes.io/docs/aros/download/).
 
 > Choose an image → choose a drive → (optionally) customize → write → verify → done.
 
@@ -24,10 +26,9 @@ Dark and light themes both ship.
 
 - **Image catalog** — fetches a published `catalog.json` over HTTPS (configurable
   URL) listing every board image per channel (stable / beta / dev), with sizes,
-  checksums and release notes. If the catalog is unreachable it **falls back to
-  the GitHub Releases API** for `airframesio/airwaves-os`, synthesizing entries
-  from `Airwaves_OS_<board>-<ver>.img.xz` assets. You can always pick a **local
-  file** instead.
+  checksums and release notes. The default catalog also pulls new board images
+  from the 50 most recent Airwaves OS releases. Either source can work by itself.
+  Custom catalogs are not enriched. You can always pick a **local file**.
 - **Every Armbian board** — the board picker lists all ~314 platforms Armbian
   supports (generated from `armbian-build` via `scripts/gen-catalog.mjs`). Boards
   with a published Airwaves OS image are shown first; the rest are searchable and
@@ -95,9 +96,11 @@ cargo build -p awflash-helper
 pnpm tauri dev
 ```
 
-`pnpm tauri build` produces installers per OS (see `docs/RESEARCH-PLAN.md §8`
-for signing/notarization, the helper sidecar, and auto-update wiring, which
-belong in CI).
+Run `cargo test --locked -p awflash-core` and `pnpm build` for offline checks.
+For distributable bundles, use the tag workflow. It stages the target-specific
+helper and applies `src-tauri/tauri.release.conf.json`. Plain local builds lack
+the packaged helper needed on Linux and Windows. Keep releases in draft until
+signing and platform-specific hardware testing are complete.
 
 The app icons were generated from the official `airwaves.png` with
 `pnpm tauri icon`.
@@ -113,12 +116,14 @@ The flasher consumes an original, flat schema (see `src/types.ts` and
 https://raw.githubusercontent.com/airframesio/airwaves-os/main/flasher/catalog.json
 ```
 
-Publish that file (or change the URL in Settings) and the flasher shows a rich,
-filterable catalog. Until it exists, the GitHub Releases fallback keeps the app
-working from the existing `.img.xz` release assets.
+The desktop app supplements this list with uploaded board images such as
+`Airwaves_OS_1.0.77_Rpi4b_noble_current_6.18.68_minimal.img.xz`. It excludes
+LiveUSB, update archives, drafts and assets without a valid SHA-256 digest.
+The most recent flashable image can trail the latest dashboard update.
 
-`downloadSha256` verifies the compressed download (fail fast); `sha256` is the
-read-back target for the written, decompressed image.
+`downloadSha256` checks compressed downloads, including cache hits.
+`sha256` refers to the uncompressed image. The writer verifies the bytes
+read back from the device against the stream it wrote when verification is enabled.
 
 **Board + version coverage.** The full device list and the current image set are
 generated from the Armbian board configs:
@@ -127,10 +132,9 @@ generated from the Armbian board configs:
 node scripts/gen-catalog.mjs            # → src/data/armbianBoards.ts + docs/catalog.example.json
 ```
 
-Re-run it when Armbian adds boards or Airwaves ships new images. Version
+This data is for the browser mock and board directory. Version
 filtering is channel-aware: legacy Armbian-era date versions (`23.11.*`, `24.*`)
-are always hidden, stable/beta require `>= 1.0.37`, and dev shows the current
-1.x builds (e.g. the latest dev line at 1.0.24).
+are always hidden, stable/beta require `>= 1.0.37`, and dev also permits earlier 1.x builds.
 
 ---
 

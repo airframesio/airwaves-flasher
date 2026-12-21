@@ -61,7 +61,7 @@ export interface Catalog {
   devices: CatalogDevice[];
   images: CatalogImage[];
   /** where this catalog came from, for UI provenance */
-  source?: 'remote' | 'github' | 'bundled';
+  source?: 'remote' | 'github' | 'bundled' | 'combined' | 'catalog-only';
 }
 
 /* ---- selectable image source (catalog item or local file) ---------------- */

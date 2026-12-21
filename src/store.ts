@@ -147,13 +147,19 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     // default the OTA update channel to match the image's channel
     set((st) => ({
       source: { kind: 'catalog', image },
-      customization: { ...st.customization, channel: st.customization.channel || image.channel },
+      drive: null,
+      customization: {
+        ...st.customization,
+        channel: st.source?.kind === 'catalog' && st.source.image.channel === image.channel
+          ? st.customization.channel || image.channel
+          : image.channel,
+      },
     }));
   },
 
-  chooseLocal: (file) => set({ source: { kind: 'local', file } }),
+  chooseLocal: (file) => set({ source: { kind: 'local', file }, drive: null }),
 
-  clearSource: () => set({ source: null }),
+  clearSource: () => set({ source: null, drive: null }),
 
   chooseDrive: (d) => set({ drive: d }),
 

@@ -98,7 +98,7 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
     let local_req = match &req.source {
         ImageSource::Local { .. } => req.clone(),
         ImageSource::Catalog { image } => {
-            let persistent = req.cache_seconds > 0;
+            let persistent = req.cache_seconds > 0 && image.download_sha256.is_some();
             let dir = if persistent { cache_dir() } else { run_dir() };
             let _ = fs::create_dir_all(&dir);
             if persistent {
@@ -108,7 +108,23 @@ fn run(app: AppHandle, req: FlashRequest, cancel: Cancel) {
             let dest = dir.join(&fname);
             let dest_str = dest.to_string_lossy().to_string();
 
-            if persistent && is_fresh(&dest, req.cache_seconds) {
+            let cached = if persistent && is_fresh(&dest, req.cache_seconds) {
+                emit(&app, &mut last, FlashProgress::new(
+                    FlashPhase::Downloading, "Checking cached image…",
+                ));
+                match (fs::File::open(&dest), image.download_sha256.as_deref()) {
+                    (Ok(file), Some(sha)) => flash::cached_image_matches(file, sha, &cancel).unwrap_or(false),
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                emit(&app, &mut last, FlashProgress::new(FlashPhase::Cancelled, "Cancelled"));
+                reset_state(&app);
+                return;
+            }
+            if cached {
                 let mut p = FlashProgress::new(
                     FlashPhase::Downloading,
                     format!("Using cached download ({fname})"),

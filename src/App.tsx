@@ -92,7 +92,7 @@ export default function App() {
                   </button>
                 )}
                 {step === 'image' && (
-                  <button className="btn btn--primary" disabled={!source} onClick={store.next}>
+                  <button className="btn btn--primary" disabled={!source || (source.kind === 'catalog' && store.catalogLoading)} onClick={store.next}>
                     Next <ArrowRight size={15} className="btn__arrow" />
                   </button>
                 )}

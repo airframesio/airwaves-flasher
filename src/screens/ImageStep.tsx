@@ -36,7 +36,9 @@ interface VendorInfo {
 export function ImageStep() {
   const { catalog, catalogLoading, catalogError, source, loadCatalog, chooseImage, chooseLocal } =
     useFlasher();
-  const [channel, setChannel] = useState<Channel>('stable');
+  const [channel, setChannel] = useState<Channel>(
+    source?.kind === 'catalog' ? source.image.channel : 'stable',
+  );
   const [vendor, setVendor] = useState<string | null>(null);
   const [board, setBoard] = useState<string | null>(
     source?.kind === 'catalog' ? source.image.device : null,
@@ -81,19 +83,21 @@ export function ImageStep() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allDevices, channel, catalog]);
 
-  // keep the chosen version sensible as channel/board change
+  // Refresh the selected metadata, but never silently switch versions if an
+  // image is withdrawn. Switching channels is an explicit choice.
   useEffect(() => {
-    if (!board || !catalog) return;
-    const vs = imagesFor(board, channel);
-    if (vs.length === 0) {
-      if (source?.kind === 'catalog' && source.image.device === board) useFlasher.getState().clearSource();
-      return;
+    if (!board || !catalog || source?.kind !== 'catalog') return;
+    const versions = imagesFor(board, channel);
+    const selected = source.image.channel === channel
+      ? versions.find((image) => image.id === source.image.id)
+      : versions[0];
+    if (!selected) {
+      setBoard(null);
+      useFlasher.getState().clearSource();
+    } else if (selected !== source.image) {
+      chooseImage(selected);
     }
-    const valid =
-      source?.kind === 'catalog' && source.image.device === board && source.image.channel === channel;
-    if (!valid) chooseImage(vs[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel, board, catalog]);
+  }, [channel, board, catalog, source, imagesFor, chooseImage]);
 
   const localFile = source?.kind === 'local' ? source.file : null;
   const selectedImage = source?.kind === 'catalog' ? source.image : null;
@@ -140,9 +144,8 @@ export function ImageStep() {
         <span className="kicker">Step 1 — Operating system</span>
         <h1 className="stage__title">Choose your board</h1>
         <p className="stage__lede">
-          Boards with a published Airwaves OS image are ready to flash. Browse all{' '}
-          {allDevices.length} boards Armbian supports by manufacturer, or search. Already have an{' '}
-          <code className="mono">.img.xz</code>? Use a local file.
+          Start with stable and choose your exact board. Only releases with a disk image appear.
+          Already have an <code className="mono">.img.xz</code>? Use a local file.
         </p>
       </div>
 
@@ -203,6 +206,17 @@ export function ImageStep() {
 
       {catalog && !catalogLoading && (
         <>
+          {catalog.source === 'catalog-only' && (
+            <div className="banner banner--warn" role="status">
+              <AlertTriangle size={18} />
+              Couldn’t check GitHub for new images. The published catalog may be out of date.
+            </div>
+          )}
+          {!availableBoards.length && !localFile && (
+            <div className="banner" role="status">
+              No images are available on {channel}. Choose another channel or use a local file.
+            </div>
+          )}
           {q ? (
             // ---- search results across all boards ----
             <Section title={`${searchResults.length} match${searchResults.length === 1 ? '' : 'es'}`}>
@@ -466,6 +480,7 @@ function VersionPanel({
         </div>
         <div className="versionpanel__meta mono">
           <span>{formatBytes(selected.downloadSize)} download</span>
+          {selected.downloadSha256 && <span>· SHA-256 available</span>}
           {selected.released && <span>· released {formatDate(selected.released)}</span>}
         </div>
       </div>

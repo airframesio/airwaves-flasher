@@ -208,6 +208,45 @@ fn acquire_source(source: &ImageSource, emit: &mut Emit, cancel: &Cancel) -> Res
     }
 }
 
+/// A fresh cache timestamp alone cannot distinguish a valid image from a
+/// partial download or an identically named file from another catalog.
+pub fn cached_image_matches(
+    mut input: impl Read,
+    expected_sha: &str,
+    cancel: &Cancel,
+) -> Result<bool> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        check_cancel(cancel)?;
+        let count = input.read(&mut buf)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buf[..count]);
+    }
+    Ok(expected_sha.eq_ignore_ascii_case(&to_hex(&hasher.finalize())))
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::progress::new_cancel;
+
+    #[test]
+    fn cached_bytes_must_match_the_download_digest() {
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let cancel = new_cancel();
+        assert!(cached_image_matches(&b"abc"[..], digest, &cancel).unwrap());
+        assert!(!cached_image_matches(&b"abd"[..], digest, &cancel).unwrap());
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(
+            cached_image_matches(&b"abc"[..], digest, &cancel),
+            Err(FlashError::Cancelled)
+        ));
+    }
+}
+
 /// Download `url` to `dest`, emitting Downloading progress and verifying
 /// `expected_sha` (of the compressed file) when provided. Used by the helper
 /// for direct runs and by the GUI's unprivileged pre-download step.
@@ -254,7 +293,10 @@ pub fn download(
             emit(progress(FlashPhase::Downloading, "Downloading image…", got, total, bps, pending));
         }
     }
-    file.sync_all().ok();
+    file.sync_all()?;
+    if expected_total != 0 && got != expected_total {
+        return Err(FlashError::Download("unexpected image download size".into()));
+    }
 
     if let Some(want) = expected_sha {
         let have = to_hex(&hasher.finalize());
