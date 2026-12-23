@@ -25,7 +25,7 @@ function load(): Profile[] {
 }
 
 export function Profiles({onApply}: {onApply: (keys: string[]) => void}) {
-  const { customization: c, setCustomization } = useFlasher();
+  const { customization: c, setCustomization, chooseUpdateChannel } = useFlasher();
   const [profiles, setProfiles] = useState(load);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
@@ -53,6 +53,7 @@ export function Profiles({onApply}: {onApply: (keys: string[]) => void}) {
           <strong>{p.name}</strong>
           <button className="linkbtn" onClick={() => {
             setCustomization({...defaultCustomization(), ...p.settings, wifi: {ssid: p.ssid, psk: ''}});
+            if (p.settings.channel) chooseUpdateChannel(p.settings.channel);
             onApply(p.settings.sshKeys); setIncludePassword(false);
             setMessage(p.settings.wifiEnabled ? 'Profile loaded. Re-enter your Wi-Fi password below.' : 'Profile loaded.');
           }}>Load</button>

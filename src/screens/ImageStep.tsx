@@ -62,8 +62,8 @@ export function ImageStep() {
   );
 
   const imagesFor = useMemo(() => {
-    return (deviceId: string, ch: Channel): CatalogImage[] => {
-      return catalog ? channelImages(catalog.images, deviceId, ch) : [];
+    return (deviceId: string, ch: Channel, keep?: string): CatalogImage[] => {
+      return catalog ? channelImages(catalog.images, deviceId, ch, keep) : [];
     };
   }, [catalog]);
 
@@ -90,15 +90,15 @@ export function ImageStep() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allDevices, channel, catalog]);
 
-  // Refresh the selected metadata, but never silently switch versions if an
-  // image is withdrawn. Switching channels is an explicit choice: it selects
-  // the channel's newest image and its update channel.
+  // Refresh the selected metadata, but never silently switch versions or
+  // builds if an image is withdrawn. Switching channels is an explicit choice:
+  // it selects the channel's newest image and its update channel.
   const shownChannel = useRef(channel);
   useEffect(() => {
     const switched = shownChannel.current !== channel;
     shownChannel.current = channel;
     if (!board || !catalog || source?.kind !== 'catalog') return;
-    const versions = imagesFor(board, channel);
+    const versions = imagesFor(board, channel, switched ? undefined : source.image.id);
     const selected = switched ? versions[0] : versions.find((image) => image.id === source.image.id);
     if (!selected) {
       setBoard(null);
@@ -110,7 +110,7 @@ export function ImageStep() {
 
   const localFile = source?.kind === 'local' ? source.file : null;
   const selectedImage = source?.kind === 'catalog' ? source.image : null;
-  const versions = board ? imagesFor(board, channel) : [];
+  const versions = board ? imagesFor(board, channel, selectedImage?.id) : [];
   const q = query.trim().toLowerCase();
 
   const searchResults = useMemo(() => {

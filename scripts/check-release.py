@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import urllib.request
 
 RELEASE = "1.0.81"
 HOSTNAME = "aw-test-" + RELEASE.replace(".", "-")
@@ -56,6 +57,13 @@ def check_layout(target, board):
     print(f"Verified one AWCFG for {board} in slot {found[0]} with test hostname")
 
 
+def published_size(url):
+    # Release asset links refuse HEAD, so ask for one byte and read the total.
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-0"}), timeout=60) as resp:
+        assert resp.status == 206, resp.status
+        return int(resp.headers["Content-Range"].rsplit("/", 1)[1])
+
+
 def exercise(helper, board, directory):
     name, size = IMAGES[board]
     sums = Path(__file__).resolve().parents[1] / "crates/awflash-core/tests/release/SHA256SUMS"
@@ -64,6 +72,9 @@ def exercise(helper, board, directory):
                  name=f"Airwaves OS {RELEASE} ({board})", compression="xz", downloadSize=size,
                  downloadSha256=hashes[name],
                  url=f"https://github.com/airframesio/airwaves-os/releases/download/v{RELEASE}/{name}")
+    # The helper skips the size check when a digest is given, so check IMAGES here.
+    published = published_size(image["url"])
+    assert published == size, f"{name} is {published} bytes, not {size}"
     target = directory / "test.img"
     req = directory / "request.json"
     log = directory / "progress.ndjson"

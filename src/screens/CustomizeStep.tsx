@@ -38,7 +38,7 @@ function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
 }
 
 export function CustomizeStep() {
-  const { customization, setCustomization, source } = useFlasher();
+  const { customization, setCustomization, chooseUpdateChannel, source } = useFlasher();
   const c = customization;
   const tzList = useMemo(() => timezones(), []);
   const [detected, setDetected] = useState<string[]>([]);
@@ -184,7 +184,7 @@ export function CustomizeStep() {
                 ariaLabel="Update channel"
                 value={c.channel || 'stable'}
                 options={CHANNELS.map((ch) => ({ value: ch, label: ch }))}
-                onChange={(v) => setCustomization({ channel: v as Channel })}
+                onChange={(v) => chooseUpdateChannel(v as Channel)}
               />
               <div className="field__hint">Which channel the device pulls OS updates from.</div>
             </div>

@@ -53,10 +53,25 @@ try {
   await see('Pre-configure the device');
   await page.getByRole('switch').first().click();
   assert.equal((await page.locator('#channel').innerText()).trim(), 'dev');
-  await page.getByRole('switch').first().click();
+  // An update channel picked here is kept when the release tab changes later.
+  const pickUpdateChannel = async (ch) => {
+    await page.locator('#channel').click();
+    await page.getByRole('option', { name: ch, exact: true }).click();
+  };
+  await pickUpdateChannel('beta');
   await button('Back').click();
   await button('Back').click();
   await button('stable').click();
+  await button('Next').click();
+  await see('SanDisk Extreme');
+  await button(/SanDisk/).click();
+  await button('Next').click();
+  await see('Pre-configure the device');
+  assert.equal((await page.locator('#channel').innerText()).trim(), 'beta');
+  await pickUpdateChannel('stable');
+  await page.getByRole('switch').first().click();
+  await button('Back').click();
+  await button('Back').click();
 
   await button('Choose x86 Live USB installer').click();
   await see('Boot a UEFI PC');

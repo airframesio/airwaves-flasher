@@ -71,6 +71,11 @@ interface FlasherState {
   source: ImageSource | null;
   /** Release channel chosen in the image step. Also the default update channel. */
   releaseChannel: Channel;
+  /**
+   * The update channel was picked in the customize step or came from a saved
+   * profile. The release tab then stops changing it.
+   */
+  updateChannelChosen: boolean;
   drive: DriveInfo | null;
   customization: Customization;
 
@@ -88,6 +93,7 @@ interface FlasherState {
   loadCatalog: (force?: boolean) => Promise<void>;
   chooseImage: (image: CatalogImage, channel?: Channel) => void;
   setReleaseChannel: (channel: Channel) => void;
+  chooseUpdateChannel: (channel: Channel) => void;
   chooseLocal: (file: LocalImage) => void;
   clearSource: () => void;
   chooseDrive: (d: DriveInfo | null) => void;
@@ -110,6 +116,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
   catalogError: null,
   source: null,
   releaseChannel: 'stable',
+  updateChannelChosen: false,
   drive: null,
   customization: defaultCustomization(),
   progress: null,
@@ -169,7 +176,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
         drive: sameImage ? st.drive : null,
         customization: {
           ...st.customization,
-          channel: previous && st.releaseChannel === channel
+          channel: st.updateChannelChosen || (previous && st.releaseChannel === channel)
             ? st.customization.channel || channel
             : channel,
         },
@@ -177,17 +184,26 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     });
   },
 
-  // Choosing a channel is explicit, so the update channel follows it.
+  // Choosing a release tab is explicit, so the update channel follows it,
+  // unless the user already picked one or loaded it from a profile.
   setReleaseChannel: (channel) => set((st) => st.releaseChannel === channel ? {} : {
     releaseChannel: channel,
-    customization: { ...st.customization, channel },
+    customization: st.updateChannelChosen ? st.customization : { ...st.customization, channel },
   }),
+
+  chooseUpdateChannel: (channel) => set((st) => ({
+    updateChannelChosen: true,
+    customization: { ...st.customization, channel },
+  })),
 
   chooseLocal: (file) => set({
     source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
+    updateChannelChosen: false,
   }),
 
-  clearSource: () => set({ source: null, drive: null, customization: defaultCustomization() }),
+  clearSource: () => set({
+    source: null, drive: null, customization: defaultCustomization(), updateChannelChosen: false,
+  }),
 
   chooseDrive: (d) => set({ drive: d }),
 
@@ -253,6 +269,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
       source: null,
       drive: null,
       customization: defaultCustomization(),
+      updateChannelChosen: false,
       progress: null,
       logs: [],
       flashError: null,
