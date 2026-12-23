@@ -184,7 +184,7 @@ export function CustomizeStep() {
                 ariaLabel="Update channel"
                 value={c.channel || 'stable'}
                 options={CHANNELS.map((ch) => ({ value: ch, label: ch }))}
-                onChange={(v) => chooseUpdateChannel(v as Channel)}
+                onChange={(v) => { if (v !== c.channel) chooseUpdateChannel(v as Channel); }}
               />
               <div className="field__hint">Which channel the device pulls OS updates from.</div>
             </div>

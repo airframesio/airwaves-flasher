@@ -93,7 +93,7 @@ interface FlasherState {
   loadCatalog: (force?: boolean) => Promise<void>;
   chooseImage: (image: CatalogImage, channel?: Channel) => void;
   setReleaseChannel: (channel: Channel) => void;
-  chooseUpdateChannel: (channel: Channel) => void;
+  chooseUpdateChannel: (channel: Channel | '') => void;
   chooseLocal: (file: LocalImage) => void;
   clearSource: () => void;
   chooseDrive: (d: DriveInfo | null) => void;
@@ -191,9 +191,14 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     customization: st.updateChannelChosen ? st.customization : { ...st.customization, channel },
   }),
 
+  // An empty channel (a profile saved without one) goes back to the default,
+  // the release tab for catalog images, and lets the tab change it again.
   chooseUpdateChannel: (channel) => set((st) => ({
-    updateChannelChosen: true,
-    customization: { ...st.customization, channel },
+    updateChannelChosen: !!channel,
+    customization: {
+      ...st.customization,
+      channel: channel || (st.source?.kind === 'catalog' ? st.releaseChannel : ''),
+    },
   })),
 
   chooseLocal: (file) => set({
