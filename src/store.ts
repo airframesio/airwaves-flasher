@@ -177,7 +177,11 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     });
   },
 
-  setReleaseChannel: (channel) => set({ releaseChannel: channel }),
+  // Choosing a channel is explicit, so the update channel follows it.
+  setReleaseChannel: (channel) => set((st) => st.releaseChannel === channel ? {} : {
+    releaseChannel: channel,
+    customization: { ...st.customization, channel },
+  }),
 
   chooseLocal: (file) => set({
     source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),

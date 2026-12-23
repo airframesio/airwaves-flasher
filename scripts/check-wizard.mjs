@@ -40,11 +40,11 @@ try {
   const latestPi = async () => /latest v([\d.]+)/.exec(await piCard().innerText())?.[1];
   const stableLatest = await latestPi();
   assert(stableLatest);
+  await piCard().click();
   for (const tab of ['beta', 'dev']) {
     await button(tab).click();
     assert.equal(await latestPi(), stableLatest);
   }
-  await piCard().click();
   assert((await page.locator('.versionpanel').innerText()).includes('· stable'));
   await button('Next').click();
   await see('SanDisk Extreme');
@@ -69,6 +69,7 @@ try {
   await button('Next').click();
   await see('Pre-configure the device');
   await page.getByRole('switch').first().click();
+  assert.equal((await page.locator('#channel').innerText()).trim(), 'stable');
   await capture('customize');
   await page.getByText('Saved profiles & first-boot recovery').click();
   await page.locator('#hostname').fill('receiver-test');
