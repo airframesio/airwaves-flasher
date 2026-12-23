@@ -48,7 +48,7 @@ export function CustomizeStep() {
   useEffect(() => {
     if (!c.timezone) setCustomization({ timezone: guessTimezone() });
     if (!c.channel && source?.kind === 'catalog')
-      setCustomization({ channel: source.image.channel });
+      setCustomization({ channel: useFlasher.getState().releaseChannel });
     detectSshKeys().then(setDetected).catch(() => setDetected([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

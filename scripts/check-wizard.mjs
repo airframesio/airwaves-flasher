@@ -34,6 +34,30 @@ try {
   assert(await page.locator('.cardgrid .selectcard:not(:disabled)').evaluateAll(cards =>
     cards.length > 0 && cards.every(card => card.scrollWidth <= card.clientWidth + 1)));
   await capture('choose-image');
+
+  // Releases flow dev -> beta -> stable, so beta and dev list stable images too.
+  const piCard = () => button(/Raspberry Pi 3 \/ 4/).first();
+  const latestPi = async () => /latest v([\d.]+)/.exec(await piCard().innerText())?.[1];
+  const stableLatest = await latestPi();
+  assert(stableLatest);
+  for (const tab of ['beta', 'dev']) {
+    await button(tab).click();
+    assert.equal(await latestPi(), stableLatest);
+  }
+  await piCard().click();
+  assert((await page.locator('.versionpanel').innerText()).includes('· stable'));
+  await button('Next').click();
+  await see('SanDisk Extreme');
+  await button(/SanDisk/).click();
+  await button('Next').click();
+  await see('Pre-configure the device');
+  await page.getByRole('switch').first().click();
+  assert.equal((await page.locator('#channel').innerText()).trim(), 'dev');
+  await page.getByRole('switch').first().click();
+  await button('Back').click();
+  await button('Back').click();
+  await button('stable').click();
+
   await button('Choose x86 Live USB installer').click();
   await see('Boot a UEFI PC');
   assert(await button('Next').isEnabled());
@@ -120,7 +144,7 @@ try {
   const report = await page.locator('details.utility pre').innerText();
   assert(!report.includes('/dev/') && !report.includes('receiver-wifi'));
   assert.deepEqual(errors, []);
-  console.log('Release, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');
+  console.log('Release channels, custom image, SHA-256, drive reset, first boot and cancellation flows passed.');
 } finally {
   await browser.close();
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -16,7 +16,8 @@ import { Updates } from '../components/Updates';
 import { Select } from '../components/Select';
 import { VendorBadge } from '../components/VendorBadge';
 import { BoardThumb } from '../components/BoardThumb';
-import { compareVersions, formatBytes, formatDate } from '../lib/format';
+import { formatBytes, formatDate } from '../lib/format';
+import { channelImages } from '../lib/channels';
 import { openExternal, pickLocalImage } from '../lib/api';
 import { armbianDevices } from '../data/armbianBoards';
 
@@ -36,11 +37,8 @@ interface VendorInfo {
 }
 
 export function ImageStep() {
-  const { catalog, catalogLoading, catalogError, source, loadCatalog, chooseImage, chooseLocal } =
-    useFlasher();
-  const [channel, setChannel] = useState<Channel>(
-    source?.kind === 'catalog' ? source.image.channel : 'stable',
-  );
+  const { catalog, catalogLoading, catalogError, source, loadCatalog, chooseImage, chooseLocal,
+    releaseChannel: channel, setReleaseChannel: setChannel } = useFlasher();
   const [vendor, setVendor] = useState<string | null>(null);
   const [board, setBoard] = useState<string | null>(
     source?.kind === 'catalog' ? source.image.device : null,
@@ -65,10 +63,7 @@ export function ImageStep() {
 
   const imagesFor = useMemo(() => {
     return (deviceId: string, ch: Channel): CatalogImage[] => {
-      if (!catalog) return [];
-      return catalog.images
-        .filter((i) => i.device === deviceId && i.channel === ch)
-        .sort((a, b) => compareVersions(b.osVersion, a.osVersion));
+      return catalog ? channelImages(catalog.images, deviceId, ch) : [];
     };
   }, [catalog]);
 
@@ -96,18 +91,20 @@ export function ImageStep() {
   }, [allDevices, channel, catalog]);
 
   // Refresh the selected metadata, but never silently switch versions if an
-  // image is withdrawn. Switching channels is an explicit choice.
+  // image is withdrawn. Switching channels is an explicit choice: it selects
+  // the channel's newest image and its update channel.
+  const shownChannel = useRef(channel);
   useEffect(() => {
+    const switched = shownChannel.current !== channel;
+    shownChannel.current = channel;
     if (!board || !catalog || source?.kind !== 'catalog') return;
     const versions = imagesFor(board, channel);
-    const selected = source.image.channel === channel
-      ? versions.find((image) => image.id === source.image.id)
-      : versions[0];
+    const selected = switched ? versions[0] : versions.find((image) => image.id === source.image.id);
     if (!selected) {
       setBoard(null);
       useFlasher.getState().clearSource();
-    } else if (selected !== source.image) {
-      chooseImage(selected);
+    } else if (switched || selected !== source.image) {
+      chooseImage(selected, channel);
     }
   }, [channel, board, catalog, source, imagesFor, chooseImage]);
 
@@ -134,7 +131,7 @@ export function ImageStep() {
     const vs = imagesFor(deviceId, channel);
     if (vs.length === 0) return;
     setBoard(deviceId);
-    chooseImage(vs[0]);
+    chooseImage(vs[0], channel);
   }
 
   async function browse() {
@@ -353,7 +350,7 @@ export function ImageStep() {
               channel={channel}
               versions={versions}
               selected={selectedImage}
-              onSelect={(img) => chooseImage(img)}
+              onSelect={(img) => chooseImage(img, channel)}
             />
           )}
         </>
@@ -525,8 +522,8 @@ function VersionPanel({
             options={versions.map((v, i) => ({
               value: v.id,
               label: `v${v.osVersion}${v.codename ? ` (${v.codename})` : ''}${
-                i === 0 ? ' — latest' : ''
-              }`,
+                v.channel !== channel ? ` · ${v.channel}` : ''
+              }${i === 0 ? ' — latest' : ''}`,
             }))}
             onChange={(id) => {
               const img = versions.find((v) => v.id === id);

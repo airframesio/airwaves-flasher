@@ -3,6 +3,7 @@ import {
   type AppSettings,
   type Catalog,
   type CatalogImage,
+  type Channel,
   type Customization,
   type DriveInfo,
   type FlashProgress,
@@ -68,6 +69,8 @@ interface FlasherState {
   catalogError: string | null;
 
   source: ImageSource | null;
+  /** Release channel chosen in the image step. Also the default update channel. */
+  releaseChannel: Channel;
   drive: DriveInfo | null;
   customization: Customization;
 
@@ -83,7 +86,8 @@ interface FlasherState {
   back: () => void;
 
   loadCatalog: (force?: boolean) => Promise<void>;
-  chooseImage: (image: CatalogImage) => void;
+  chooseImage: (image: CatalogImage, channel?: Channel) => void;
+  setReleaseChannel: (channel: Channel) => void;
   chooseLocal: (file: LocalImage) => void;
   clearSource: () => void;
   chooseDrive: (d: DriveInfo | null) => void;
@@ -105,6 +109,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
   catalogLoading: false,
   catalogError: null,
   source: null,
+  releaseChannel: 'stable',
   drive: null,
   customization: defaultCustomization(),
   progress: null,
@@ -146,8 +151,9 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     }
   },
 
-  chooseImage: (image) => {
-    // default the OTA update channel to match the image's channel
+  chooseImage: (image, channel = image.channel) => {
+    // Beta and dev also list older channels' releases. Default the update
+    // channel to the release channel chosen, not the image's own channel.
     set((st) => {
       const previous = st.source?.kind === 'catalog' ? st.source.image : null;
       // Keep the drive on a metadata-only refresh. Reconfirm it for new media.
@@ -159,16 +165,19 @@ export const useFlasher = create<FlasherState>((set, get) => ({
         previous.extractSize === image.extractSize;
       return {
         source: { kind: 'catalog', image },
+        releaseChannel: channel,
         drive: sameImage ? st.drive : null,
         customization: {
           ...st.customization,
-          channel: previous?.channel === image.channel
-            ? st.customization.channel || image.channel
-            : image.channel,
+          channel: previous && st.releaseChannel === channel
+            ? st.customization.channel || channel
+            : channel,
         },
       };
     });
   },
+
+  setReleaseChannel: (channel) => set({ releaseChannel: channel }),
 
   chooseLocal: (file) => set({
     source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
