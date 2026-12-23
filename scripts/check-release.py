@@ -9,11 +9,12 @@ import subprocess
 import tempfile
 import time
 
-RELEASE = "1.0.79"
+RELEASE = "1.0.81"
+HOSTNAME = "aw-test-" + RELEASE.replace(".", "-")
 IMAGES = {
-    "rpi4b": ("Airwaves_OS_1.0.79_Rpi4b_noble_current_6.18.68_minimal.img.xz", 407687776),
-    "uefi-x86": ("Airwaves_OS_1.0.79_Uefi-x86_trixie_current_6.18.70_minimal.img.xz", 1470530092),
-    "liveusb-x86": ("Airwaves_OS_LiveUSB_1.0.79_x86_UEFI_trixie.img.xz", 1949173384),
+    "rpi4b": ("Airwaves_OS_1.0.81_Rpi4b_noble_current_6.18.70_minimal.img.xz", 489086912),
+    "uefi-x86": ("Airwaves_OS_1.0.81_Uefi-x86_trixie_current_6.18.71_minimal.img.xz", 1616651052),
+    "liveusb-x86": ("Airwaves_OS_LiveUSB_1.0.81_x86_UEFI_trixie.img.xz", 1932662652),
 }
 
 
@@ -46,7 +47,7 @@ def check_layout(target, board):
                 continue
             found.append(slot)
             assert 2048 <= count <= 524288
-            assert b"aw-test-79" in disk.read(512 * (count - 1))
+            assert HOSTNAME.encode() in disk.read(512 * (count - 1))
     assert len(found) == 1, found
     if board == "rpi4b":
         assert found == [3], found
@@ -69,7 +70,7 @@ def exercise(helper, board, directory):
     data = dict(source=dict(kind="catalog", image=image),
                 device=dict(id="fixture", device=str(target), description="File-backed card",
                             sizeBytes=16 * 1024**3, removable=False, system=False),
-                customization=dict(enabled=True, wifi={"ssid": ""}, hostname="aw-test-79",
+                customization=dict(enabled=True, wifi={"ssid": ""}, hostname=HOSTNAME,
                                    channel="stable", timezone="Etc/UTC"),
                 eject=False, verify=True)
     req.write_text(json.dumps(data))
