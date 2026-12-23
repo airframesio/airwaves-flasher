@@ -3,6 +3,7 @@ import {
   type AppSettings,
   type Catalog,
   type CatalogImage,
+  type Channel,
   type Customization,
   type DriveInfo,
   type FlashProgress,
@@ -68,6 +69,13 @@ interface FlasherState {
   catalogError: string | null;
 
   source: ImageSource | null;
+  /** Release channel chosen in the image step. Also the default update channel. */
+  releaseChannel: Channel;
+  /**
+   * The update channel was picked in the customize step or came from a saved
+   * profile. The release tab then stops changing it.
+   */
+  updateChannelChosen: boolean;
   drive: DriveInfo | null;
   customization: Customization;
 
@@ -83,7 +91,9 @@ interface FlasherState {
   back: () => void;
 
   loadCatalog: (force?: boolean) => Promise<void>;
-  chooseImage: (image: CatalogImage) => void;
+  chooseImage: (image: CatalogImage, channel?: Channel) => void;
+  setReleaseChannel: (channel: Channel) => void;
+  chooseUpdateChannel: (channel: Channel | '') => void;
   chooseLocal: (file: LocalImage) => void;
   clearSource: () => void;
   chooseDrive: (d: DriveInfo | null) => void;
@@ -105,6 +115,8 @@ export const useFlasher = create<FlasherState>((set, get) => ({
   catalogLoading: false,
   catalogError: null,
   source: null,
+  releaseChannel: 'stable',
+  updateChannelChosen: false,
   drive: null,
   customization: defaultCustomization(),
   progress: null,
@@ -146,8 +158,9 @@ export const useFlasher = create<FlasherState>((set, get) => ({
     }
   },
 
-  chooseImage: (image) => {
-    // default the OTA update channel to match the image's channel
+  chooseImage: (image, channel = image.channel) => {
+    // Beta and dev also list older channels' releases. Default the update
+    // channel to the release channel chosen, not the image's own channel.
     set((st) => {
       const previous = st.source?.kind === 'catalog' ? st.source.image : null;
       // Keep the drive on a metadata-only refresh. Reconfirm it for new media.
@@ -159,22 +172,43 @@ export const useFlasher = create<FlasherState>((set, get) => ({
         previous.extractSize === image.extractSize;
       return {
         source: { kind: 'catalog', image },
+        releaseChannel: channel,
         drive: sameImage ? st.drive : null,
         customization: {
           ...st.customization,
-          channel: previous?.channel === image.channel
-            ? st.customization.channel || image.channel
-            : image.channel,
+          channel: st.updateChannelChosen || (previous && st.releaseChannel === channel)
+            ? st.customization.channel || channel
+            : channel,
         },
       };
     });
   },
 
-  chooseLocal: (file) => set({
-    source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
+  // Choosing a release tab is explicit, so the update channel follows it,
+  // unless the user already picked one or loaded it from a profile.
+  setReleaseChannel: (channel) => set((st) => st.releaseChannel === channel ? {} : {
+    releaseChannel: channel,
+    customization: st.updateChannelChosen ? st.customization : { ...st.customization, channel },
   }),
 
-  clearSource: () => set({ source: null, drive: null, customization: defaultCustomization() }),
+  // An empty channel (a profile saved without one) goes back to the default,
+  // the release tab for catalog images, and lets the tab change it again.
+  chooseUpdateChannel: (channel) => set((st) => ({
+    updateChannelChosen: !!channel,
+    customization: {
+      ...st.customization,
+      channel: channel || (st.source?.kind === 'catalog' ? st.releaseChannel : ''),
+    },
+  })),
+
+  chooseLocal: (file) => set({
+    source: { kind: 'local', file }, drive: null, customization: defaultCustomization(),
+    updateChannelChosen: false,
+  }),
+
+  clearSource: () => set({
+    source: null, drive: null, customization: defaultCustomization(), updateChannelChosen: false,
+  }),
 
   chooseDrive: (d) => set({ drive: d }),
 
@@ -240,6 +274,7 @@ export const useFlasher = create<FlasherState>((set, get) => ({
       source: null,
       drive: null,
       customization: defaultCustomization(),
+      updateChannelChosen: false,
       progress: null,
       logs: [],
       flashError: null,

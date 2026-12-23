@@ -127,8 +127,8 @@ mod tests {
             signature: include_str!("../tests/release/SHA256SUMS.minisig").into(),
         };
         let mut image:CatalogImage=serde_json::from_value(serde_json::json!({
-            "id":"rpi4b-stable-1.0.79","device":"rpi4b","channel":"stable","osVersion":"1.0.79","name":"Pi",
-            "url":format!("{PREFIX}v1.0.79/Airwaves_OS_1.0.79_Rpi4b_noble_current_6.18.68_minimal.img.xz"),
+            "id":"rpi4b-stable-1.0.81","device":"rpi4b","channel":"stable","osVersion":"1.0.81","name":"Pi",
+            "url":format!("{PREFIX}v1.0.81/Airwaves_OS_1.0.81_Rpi4b_noble_current_6.18.70_minimal.img.xz"),
             "compression":"xz","downloadSha256":&proof.sums[..64]
         })).unwrap();
         verify(&image, Some(&proof)).unwrap();

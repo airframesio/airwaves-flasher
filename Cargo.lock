@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "airwaves-flasher"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "awflash-core",
  "mdns-sd",
@@ -243,7 +243,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "awflash-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crc32fast",
  "fatfs",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "awflash-helper"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "awflash-core",
  "serde_json",

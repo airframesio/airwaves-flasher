@@ -1,6 +1,6 @@
 [package]
 name = "airwaves-flasher"
-version = "0.2.0"
+version = "0.2.1"
 description = "Airwaves OS Flasher"
 authors = ["Airframes <hello@airframes.io>"]
 edition = "2021"
